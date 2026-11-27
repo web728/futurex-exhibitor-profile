@@ -104,9 +104,39 @@ export async function processOutbox(
         );
         if (r.status === "sent") result.sent++;
         else result.simulated++;
-      }
-    } catch (err) {
-      const message = (err instanceof Error ? err.message : "delivery error").slice(0, 500);
+      }    
+} catch (err) {
+  const error = err as {
+    message?: string;
+    code?: number | string;
+    response?: {
+      statusCode?: number;
+      body?: {
+        errors?: Array<{
+          message?: string;
+          field?: string;
+        }>;
+      };
+    };
+  };
+
+  const providerErrors = error.response?.body?.errors;
+
+  const message = (
+    providerErrors?.map((e) => e.message).filter(Boolean).join("; ") ||
+    error.message ||
+    "delivery error"
+  ).slice(0, 500);
+
+  console.error("[outbox] Delivery failed", {
+    channel: msg.channel,
+    messageId: String(msg._id),
+    attempt: msg.attempts,
+    code: error.code,
+    statusCode: error.response?.statusCode,
+    error: message,
+  });
+
       if (msg.attempts >= MAX_ATTEMPTS) {
         await Outbox.updateOne({ _id: msg._id }, { $set: { status: "failed", lastError: message, lockedUntil: null } });
         result.failed++;

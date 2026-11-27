@@ -207,7 +207,7 @@ const eventConfigSchema = new Schema<EventConfigDoc>(
       grey: String,
       tagline: String,
     },
-    maxLimitedAdmins: { type: Number, default: 3 },
+    maxLimitedAdmins: { type: Number, default: 10 },
     supportEmail: { type: String, default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },

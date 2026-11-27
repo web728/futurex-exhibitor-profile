@@ -135,14 +135,14 @@ describe("furniture & power totals", () => {
     const t = (await getModuleView(e, "power")).totals as unknown as PowerTotals;
     expect([t.subtotalPaise, t.gstPaise, t.totalPaise]).toEqual([2400000, 432000, 2832000]);
     const cfg = await getConfig(admin.eventId);
-    await updateRates(admin, cfg.version, { gstPercent: "18", singlePhase: "3500", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "3" });
+    await updateRates(admin, cfg.version, { gstPercent: "18", singlePhase: "3500", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "10" });
     const after = (await getModuleView(e, "power")).totals as unknown as PowerTotals;
     expect(after.totalPaise).toBe(2832000); // snapshot unchanged
     const rev1 = await Revision.findOne({ companyId: e.companyId, module: "power", revision: 1 }).lean();
     expect((rev1!.totals as unknown as PowerTotals).single.ratePaisePerKw).toBe(300000);
     // restore
     const cfg2 = await getConfig(admin.eventId);
-    await updateRates(admin, cfg2.version, { gstPercent: "18", singlePhase: "3000", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "3" });
+    await updateRates(admin, cfg2.version, { gstPercent: "18", singlePhase: "3000", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "10" });
   });
 
   it("mixed phases with decimals", async () => {

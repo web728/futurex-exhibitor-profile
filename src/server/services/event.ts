@@ -1,5 +1,11 @@
 import { Types } from "mongoose";
-import { CatalogueItem, Event, EventConfig, type EventConfigDoc, type EventDoc } from "@/server/models";
+import {
+  CatalogueItem,
+  Event,
+  EventConfig,
+  type EventConfigDoc,
+  type EventDoc,
+} from "@/server/models";
 import {
   DEFAULT_EVENT,
   DEFAULT_FAQ,
@@ -14,19 +20,31 @@ import {
   ILLUSTRATION_CREDIT,
   PROVISIONAL_DEADLINES,
 } from "@/server/defaults";
-import { HISTORICAL_CONTACT_DRAFTS, HISTORICAL_SERVICE_DRAFTS, HISTORICAL_SOURCE } from "@/server/historical-drafts";
+import {
+  HISTORICAL_CONTACT_DRAFTS,
+  HISTORICAL_SERVICE_DRAFTS,
+  HISTORICAL_SOURCE,
+} from "@/server/historical-drafts";
 import { rupeesToPaise } from "@/lib/money";
 import { notFound } from "@/server/errors";
 
 export async function getCurrentEvent(): Promise<EventDoc> {
   const ev = await Event.findOne({ isCurrent: true }).lean<EventDoc>();
-  if (!ev) throw notFound("No current event configured. Run `npm run bootstrap` first.");
+  if (!ev)
+    throw notFound(
+      "No current event configured. Run `npm run bootstrap` first.",
+    );
   return ev;
 }
 
-export async function getConfig(eventId: string | Types.ObjectId): Promise<EventConfigDoc> {
-  const cfg = await EventConfig.findOne({ eventId: new Types.ObjectId(String(eventId)) }).lean<EventConfigDoc>();
-  if (!cfg) throw notFound("Event configuration missing. Run `npm run bootstrap`.");
+export async function getConfig(
+  eventId: string | Types.ObjectId,
+): Promise<EventConfigDoc> {
+  const cfg = await EventConfig.findOne({
+    eventId: new Types.ObjectId(String(eventId)),
+  }).lean<EventConfigDoc>();
+  if (!cfg)
+    throw notFound("Event configuration missing. Run `npm run bootstrap`.");
   return cfg;
 }
 
@@ -38,12 +56,19 @@ export function termsVersionStamp(now = new Date()): string {
  * Idempotently create the 2027 event, its configuration and the furniture catalogue.
  * Historical contacts are added as unpublished drafts only when the config is first created.
  */
-export async function ensureEventSetup(opts: { withHistoricalDrafts?: boolean } = {}): Promise<{ event: EventDoc; created: boolean }> {
+export async function ensureEventSetup(
+  opts: { withHistoricalDrafts?: boolean } = {},
+): Promise<{ event: EventDoc; created: boolean }> {
   let created = false;
-  let event = await Event.findOne({ slug: DEFAULT_EVENT.slug }).lean<EventDoc>();
+  let event = await Event.findOne({
+    slug: DEFAULT_EVENT.slug,
+  }).lean<EventDoc>();
   if (!event) {
     const anyCurrent = await Event.exists({ isCurrent: true });
-    const doc = await Event.create({ ...DEFAULT_EVENT, isCurrent: !anyCurrent });
+    const doc = await Event.create({
+      ...DEFAULT_EVENT,
+      isCurrent: !anyCurrent,
+    });
     event = doc.toObject() as EventDoc;
     created = true;
   }
@@ -55,7 +80,10 @@ export async function ensureEventSetup(opts: { withHistoricalDrafts?: boolean } 
       eventId: event._id,
       version: 1,
       gstBps: 1800,
-      power: { singlePhasePaisePerKw: rupeesToPaise(3000), threePhasePaisePerKw: rupeesToPaise(4000) },
+      power: {
+        singlePhasePaisePerKw: rupeesToPaise(3000),
+        threePhasePaisePerKw: rupeesToPaise(4000),
+      },
       shellBands: DEFAULT_SHELL_BANDS,
       depositPaise: rupeesToPaise(25000),
       indoorMaxHeightFeet: 10,
@@ -64,12 +92,35 @@ export async function ensureEventSetup(opts: { withHistoricalDrafts?: boolean } 
       schedule: DEFAULT_SCHEDULE,
       scheduleStatus: "provisional",
       visitorHours: { ...DEFAULT_VISITOR_HOURS },
-      contacts: withDrafts ? HISTORICAL_CONTACT_DRAFTS.map((c) => ({ ...c, published: false, verified: false })) : [],
-      services: withDrafts ? HISTORICAL_SERVICE_DRAFTS.map((s) => ({ ...s, published: false, verified: false, source: HISTORICAL_SOURCE })) : [],
+      contacts: withDrafts
+        ? HISTORICAL_CONTACT_DRAFTS.map((c) => ({
+            ...c,
+            published: false,
+            verified: false,
+          }))
+        : [],
+      services: withDrafts
+        ? HISTORICAL_SERVICE_DRAFTS.map((s) => ({
+            ...s,
+            published: false,
+            verified: false,
+            source: HISTORICAL_SOURCE,
+          }))
+        : [],
       faq: DEFAULT_FAQ.map((f) => ({ ...f, published: true })),
       terms: {
-        design: { version: termsVersionStamp(now), title: DESIGN_TERMS_TITLE, body: DESIGN_TERMS_BODY, updatedAt: now },
-        general: { version: termsVersionStamp(now), title: GENERAL_TERMS_TITLE, body: GENERAL_TERMS_BODY, updatedAt: now },
+        design: {
+          version: termsVersionStamp(now),
+          title: DESIGN_TERMS_TITLE,
+          body: DESIGN_TERMS_BODY,
+          updatedAt: now,
+        },
+        general: {
+          version: termsVersionStamp(now),
+          title: GENERAL_TERMS_TITLE,
+          body: GENERAL_TERMS_BODY,
+          updatedAt: now,
+        },
       },
       map: { url: null, venueNotes: "" },
       branding: {
@@ -77,9 +128,10 @@ export async function ensureEventSetup(opts: { withHistoricalDrafts?: boolean } 
         secondary: "#FAA819",
         darkGrey: "#3A3A3A",
         grey: "#6F7070",
-        tagline: "India's Premier Platform for Mining, Infrastructure, Heavy Equipment & Industrial Innovations",
+        tagline:
+          "India's Premier Platform for Mining, Infrastructure, Heavy Equipment & Industrial Innovations",
       },
-      maxLimitedAdmins: 3,
+      maxLimitedAdmins: 10,
       supportEmail: null,
     });
     created = true;

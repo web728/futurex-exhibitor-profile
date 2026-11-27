@@ -74,7 +74,7 @@ describe("bulk import", () => {
 describe("authorization", () => {
   it("limited admins cannot configure, delete, cancel or deactivate", async () => {
     const cfg = await getConfig(superAdmin.eventId);
-    await expect(updateRates(limited, cfg.version, { gstPercent: "18", singlePhase: "3000", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "3" })).rejects.toThrow(/super admin/);
+    await expect(updateRates(limited, cfg.version, { gstPercent: "18", singlePhase: "3000", threePhase: "4000", deposit: "25000", indoorMaxHeightFeet: "10", maxLimitedAdmins: "10" })).rejects.toThrow(/super admin/);
     await expect(saveCatalogueItem(limited, { name: "Sofa", description: "", priceINR: "100", enabled: true })).rejects.toThrow(/super admin/);
     const exh = await makeExhibitor(superAdmin);
     await expect(deleteCompanyData(limited, exh.companyId!, exh.email)).rejects.toThrow(/super admin/);
