@@ -1,0 +1,319 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { requireAdminPage } from "@/server/session";
+import { getConfigForAdmin } from "@/server/services/config";
+import { updateDeadlinesAction, updateEventSettingsAction, updateListAction, updateRatesAction, updateShellBandsAction, updateTermsAction, updateVenueAction } from "@/app/actions/admin";
+import { getCurrentEvent } from "@/server/services/event";
+import { ActionForm } from "@/components/action-form";
+import { SubmitButton } from "@/components/form-bits";
+import { ListEditor } from "@/components/admin/list-editor";
+import { Alert, Card, CardBody, CardHeader, Field, Input, PageHeader, Select, Table, Td, Textarea, Th, buttonVariants } from "@/components/ui";
+import { MODULE_KEYS, MODULE_LABELS, SCHEDULE_CATEGORIES, SCHEDULE_CATEGORY_LABELS, SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS } from "@/lib/constants";
+import { paiseToFixed } from "@/lib/money";
+import { formatIST, toISTDateInput, toISTLocalInput } from "@/lib/dates";
+
+export const metadata: Metadata = { title: "Settings" };
+export const dynamic = "force-dynamic";
+
+export default async function SettingsPage() {
+  const actor = await requireAdminPage();
+  const [cfg, event] = await Promise.all([getConfigForAdmin(actor), getCurrentEvent()]);
+  const ro = actor.role !== "super_admin";
+  const v = cfg.version;
+  return (
+    <>
+      <PageHeader
+        title="Settings"
+        description={`Configuration version ${v} · last changed ${formatIST(cfg.updatedAt)}`}
+        actions={
+          <Link href="/admin/settings/catalogue" className={buttonVariants({ variant: "outline" })}>
+            Furniture catalogue
+          </Link>
+        }
+      />
+      {ro ? <Alert tone="info" className="mb-6" title="Read Only">Only the super admin can change configuration.</Alert> : null}
+      <nav aria-label="Settings sections" className="mb-6 flex flex-wrap gap-2 text-sm">
+        {[
+          ["exhibition", "Exhibition"],
+          ["rates", "Rates and Limits"],
+          ["deadlines", "Deadlines"],
+          ["shell", "Shell Allocations"],
+          ["terms", "Terms"],
+          ["venue", "Venue and Support"],
+          ["contacts", "Contacts"],
+          ["services", "Service Partners"],
+          ["schedule", "Schedule"],
+          ["faq", "FAQ"],
+        ].map(([id, label]) => (
+          <a key={id} href={`#${id}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            {label}
+          </a>
+        ))}
+      </nav>
+      <div className="space-y-6">
+        <Card id="rates">
+          <CardHeader title="Rates, GST and Limits" description="Amounts in INR. New rates apply to future submissions; earlier revisions keep their snapshots." />
+          <CardBody>
+            <ActionForm action={updateRatesAction.bind(null, v)}>
+              <fieldset disabled={ro} className="grid gap-3 sm:grid-cols-3">
+                <Field label="GST %" htmlFor="gstPercent">
+                  <Input id="gstPercent" name="gstPercent" defaultValue={String(cfg.gstBps / 100)} />
+                </Field>
+                <Field label="Single Phase (₹ per kW)" htmlFor="singlePhase">
+                  <Input id="singlePhase" name="singlePhase" defaultValue={paiseToFixed(cfg.power.singlePhasePaisePerKw)} />
+                </Field>
+                <Field label="Three Phase (₹ per kW)" htmlFor="threePhase">
+                  <Input id="threePhase" name="threePhase" defaultValue={paiseToFixed(cfg.power.threePhasePaisePerKw)} />
+                </Field>
+                <Field label="Refundable Deposit per Bare Stall (₹)" htmlFor="deposit">
+                  <Input id="deposit" name="deposit" defaultValue={paiseToFixed(cfg.depositPaise)} />
+                </Field>
+                <Field label="Indoor Bare Maximum Height (ft)" htmlFor="indoorMaxHeightFeet">
+                  <Input id="indoorMaxHeightFeet" name="indoorMaxHeightFeet" defaultValue={String(cfg.indoorMaxHeightFeet)} />
+                </Field>
+                <Field label="Maximum Limited Admins" htmlFor="maxLimitedAdmins">
+                  <Input id="maxLimitedAdmins" name="maxLimitedAdmins" defaultValue={String(cfg.maxLimitedAdmins)} />
+                </Field>
+                {!ro ? (
+                  <div className="sm:col-span-3">
+                    <SubmitButton variant="dark">Save Rates</SubmitButton>
+                  </div>
+                ) : null}
+              </fieldset>
+            </ActionForm>
+          </CardBody>
+        </Card>
+
+        <Card id="exhibition">
+          <CardHeader title="Exhibition" description="Dates and visitor timings shown across both portals, documents and reports (IST)." />
+          <CardBody>
+            <ActionForm action={updateEventSettingsAction.bind(null, v)}>
+              <fieldset disabled={ro} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <Field label="Start Date" htmlFor="ev-start">
+                  <Input id="ev-start" name="startDate" type="date" defaultValue={toISTDateInput(event.startDate)} />
+                </Field>
+                <Field label="End Date" htmlFor="ev-end">
+                  <Input id="ev-end" name="endDate" type="date" defaultValue={toISTDateInput(event.endDate)} />
+                </Field>
+                <Field label="Visitor Opening" htmlFor="ev-open">
+                  <Input id="ev-open" name="visitorOpen" type="time" defaultValue={cfg.visitorHours?.open ?? "11:00"} />
+                </Field>
+                <Field label="Visitor Closing" htmlFor="ev-close">
+                  <Input id="ev-close" name="visitorClose" type="time" defaultValue={cfg.visitorHours?.close ?? "20:00"} />
+                </Field>
+                <Field label="Schedule Status" htmlFor="ev-status">
+                  <Select id="ev-status" name="scheduleStatus" defaultValue={cfg.scheduleStatus ?? "provisional"}>
+                    <option value="provisional">Provisional</option>
+                    <option value="confirmed">Confirmed</option>
+                  </Select>
+                </Field>
+                {!ro ? (
+                  <div className="sm:col-span-2 lg:col-span-5">
+                    <SubmitButton variant="dark">Save Exhibition Settings</SubmitButton>
+                  </div>
+                ) : null}
+              </fieldset>
+            </ActionForm>
+          </CardBody>
+        </Card>
+
+        <Card id="deadlines">
+          <CardHeader title="Form Deadlines (IST)" description="Forms lock for exhibitors after their deadline unless reopened individually. Leave empty for no deadline." />
+          <CardBody>
+            <ActionForm action={updateDeadlinesAction.bind(null, v)}>
+              <fieldset disabled={ro} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {MODULE_KEYS.map((m) => (
+                  <Field key={m} label={MODULE_LABELS[m]} htmlFor={`dl-${m}`}>
+                    <Input id={`dl-${m}`} name={m} type="datetime-local" defaultValue={toISTLocalInput(cfg.deadlines?.[m] ?? null)} />
+                  </Field>
+                ))}
+                {!ro ? (
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <SubmitButton variant="dark">Save Deadlines</SubmitButton>
+                  </div>
+                ) : null}
+              </fieldset>
+            </ActionForm>
+          </CardBody>
+        </Card>
+
+        <Card id="shell">
+          <CardHeader title="Shell Scheme Allocations" description="Areas in m², inclusive. Stall sizes outside every band need an individual allocation. Mark unconfirmed bands as provisional." />
+          <CardBody>
+            <ActionForm action={updateShellBandsAction.bind(null, v)}>
+              <input type="hidden" name="count" value={cfg.shellBands.length + 2} />
+              <fieldset disabled={ro}>
+                <Table>
+                  <thead>
+                    <tr>
+                      {["Min m²", "Max m²", "Table", "Chair", "Spotlight", "Dustbin", "Socket", "Provisional", "Delete"].map((h) => (
+                        <Th key={h}>{h}</Th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...cfg.shellBands, null, null].map((b, i) => (
+                      <tr key={i}>
+                        {(["min", "max", "table", "chair", "spotlight", "dustbin", "socket"] as const).map((k) => (
+                          <Td key={k}>
+                            <label className="sr-only" htmlFor={`b${i}_${k}`}>
+                              Band {i + 1} {k}
+                            </label>
+                            <Input
+                              id={`b${i}_${k}`}
+                              name={`b${i}_${k}`}
+                              className="h-8 w-20"
+                              inputMode="decimal"
+                              defaultValue={b ? String(k === "min" ? b.minArea : k === "max" ? b.maxArea : b[k]) : ""}
+                            />
+                          </Td>
+                        ))}
+                        <Td>
+                          <input type="checkbox" name={`b${i}_provisional`} defaultChecked={!!b?.provisional} aria-label={`Band ${i + 1} provisional`} className="accent-ink" />
+                        </Td>
+                        <Td>{b ? <input type="checkbox" name={`b${i}_delete`} aria-label={`Delete band ${i + 1}`} className="accent-ink" /> : <span className="text-xs text-steel">new</span>}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+                {!ro ? <SubmitButton variant="dark" className="mt-3">Save Allocations</SubmitButton> : null}
+              </fieldset>
+            </ActionForm>
+          </CardBody>
+        </Card>
+
+        <div id="terms" className="grid gap-6 xl:grid-cols-2">
+          {(["design", "general"] as const).map((key) => (
+            <Card key={key}>
+              <CardHeader title={key === "design" ? "Stall Design Declaration" : "Exhibitor Rules"} description={`Version ${cfg.terms[key].version} · Saving creates a new version; earlier declarations keep theirs. Placeholders: {{indoorMaxHeightFeet}}, {{depositINR}}.`} />
+              <CardBody>
+                <ActionForm action={updateTermsAction.bind(null, v, key)}>
+                  <fieldset disabled={ro} className="space-y-3">
+                    <Field label="Title" htmlFor={`t-${key}`}>
+                      <Input id={`t-${key}`} name="title" defaultValue={cfg.terms[key].title} />
+                    </Field>
+                    <Field label="Text" htmlFor={`tb-${key}`}>
+                      <Textarea id={`tb-${key}`} name="body" rows={14} defaultValue={cfg.terms[key].body} />
+                    </Field>
+                    {!ro ? <SubmitButton variant="dark">Save New Version</SubmitButton> : null}
+                  </fieldset>
+                </ActionForm>
+              </CardBody>
+            </Card>
+          ))}
+        </div>
+
+        <Card id="venue">
+          <CardHeader title="Venue and Support" />
+          <CardBody>
+            <ActionForm action={updateVenueAction.bind(null, v)}>
+              <fieldset disabled={ro} className="grid gap-3 sm:grid-cols-2">
+                <Field label="Venue Map Link (https)" htmlFor="mapUrl">
+                  <Input id="mapUrl" name="mapUrl" defaultValue={cfg.map.url ?? ""} />
+                </Field>
+                <Field label="Support Email" htmlFor="supportEmail">
+                  <Input id="supportEmail" name="supportEmail" defaultValue={cfg.supportEmail ?? ""} />
+                </Field>
+                <Field label="Venue Notes" htmlFor="venueNotes" className="sm:col-span-2">
+                  <Textarea id="venueNotes" name="venueNotes" rows={2} defaultValue={cfg.map.venueNotes} />
+                </Field>
+                <Field label="Event Tagline" htmlFor="tagline" className="sm:col-span-2" >
+                  <Input id="tagline" name="tagline" defaultValue={cfg.branding.tagline} />
+                </Field>
+                {!ro ? (
+                  <div>
+                    <SubmitButton variant="dark">Save</SubmitButton>
+                  </div>
+                ) : null}
+              </fieldset>
+            </ActionForm>
+          </CardBody>
+        </Card>
+
+        <Card id="contacts">
+          <CardHeader title="Organizer Contacts" description="Exhibitors see only entries that are both verified and published. Contacts from the 2025 manual were loaded as unpublished drafts." />
+          <CardBody>
+            <ListEditor
+              disabled={ro}
+              action={updateListAction.bind(null, v, "contacts")}
+              addLabel="Add Contact"
+              emptyItem={{ name: "", role: "", phone: "", email: "", verified: false, published: false }}
+              initial={cfg.contacts.map((c) => ({ name: c.name, role: c.role, phone: c.phone, email: c.email, verified: c.verified, published: c.published }))}
+              fields={[
+                { key: "name", label: "Name", type: "text" },
+                { key: "role", label: "Role", type: "text" },
+                { key: "phone", label: "Phone", type: "text" },
+                { key: "email", label: "Email", type: "text" },
+                { key: "verified", label: "Verified", type: "checkbox" },
+                { key: "published", label: "Published", type: "checkbox" },
+              ]}
+            />
+          </CardBody>
+        </Card>
+
+        <Card id="services">
+          <CardHeader title="Service Partners" description="Direct contacts only. Verify before publishing." />
+          <CardBody>
+            <ListEditor
+              disabled={ro}
+              action={updateListAction.bind(null, v, "services")}
+              addLabel="Add Service Partner"
+              emptyItem={{ category: "fabrication", name: "", contactName: "", phone: "", email: "", address: "", website: "", notes: "", verified: false, published: false }}
+              initial={cfg.services.map((s) => ({ category: s.category, name: s.name, contactName: s.contactName, phone: s.phone, email: s.email, address: s.address, website: s.website, notes: s.notes, verified: s.verified, published: s.published }))}
+              fields={[
+                { key: "category", label: "Category", type: "select", options: SERVICE_CATEGORIES.map((c) => ({ value: c, label: SERVICE_CATEGORY_LABELS[c] })) },
+                { key: "name", label: "Company", type: "text" },
+                { key: "contactName", label: "Contact Person", type: "text" },
+                { key: "phone", label: "Phone", type: "text" },
+                { key: "email", label: "Email", type: "text" },
+                { key: "website", label: "Website (https)", type: "text" },
+                { key: "address", label: "Address", type: "text", wide: true },
+                { key: "notes", label: "Notes", type: "text", wide: true },
+                { key: "verified", label: "Verified", type: "checkbox" },
+                { key: "published", label: "Published", type: "checkbox" },
+              ]}
+            />
+          </CardBody>
+        </Card>
+
+        <Card id="schedule">
+          <CardHeader title="Operational Schedule (IST)" description="Possession, machinery movement, fabrication, material entry and exit, exhibition and dismantling. Saved in chronological order." />
+          <CardBody>
+            <ListEditor
+              disabled={ro}
+              action={updateListAction.bind(null, v, "schedule")}
+              addLabel="Add Schedule Item"
+              emptyItem={{ label: "", category: "other", start: "", end: "", notes: "" }}
+              initial={cfg.schedule.map((s) => ({ label: s.label, category: s.category ?? "other", start: toISTLocalInput(s.start), end: toISTLocalInput(s.end), notes: s.notes }))}
+              fields={[
+                { key: "label", label: "Activity", type: "text" },
+                { key: "category", label: "Category", type: "select", options: SCHEDULE_CATEGORIES.filter((c) => c !== "deadline").map((c) => ({ value: c, label: SCHEDULE_CATEGORY_LABELS[c] })) },
+                { key: "start", label: "From", type: "datetime" },
+                { key: "end", label: "Until", type: "datetime" },
+                { key: "notes", label: "Notes", type: "text", wide: true },
+              ]}
+            />
+          </CardBody>
+        </Card>
+
+        <Card id="faq">
+          <CardHeader title="Frequently Asked Questions" />
+          <CardBody>
+            <ListEditor
+              disabled={ro}
+              action={updateListAction.bind(null, v, "faq")}
+              addLabel="Add Question"
+              emptyItem={{ question: "", answer: "", published: true }}
+              initial={cfg.faq.map((f) => ({ question: f.question, answer: f.answer, published: f.published }))}
+              fields={[
+                { key: "question", label: "Question", type: "text", wide: true },
+                { key: "answer", label: "Answer", type: "textarea" },
+                { key: "published", label: "Published", type: "checkbox" },
+              ]}
+            />
+          </CardBody>
+        </Card>
+      </div>
+    </>
+  );
+}

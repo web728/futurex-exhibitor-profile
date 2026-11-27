@@ -1,0 +1,100 @@
+"use server";
+
+import { AuthError, CredentialsSignin } from "next-auth";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { signIn, signOut } from "@/auth";
+import { connectDb } from "@/server/db";
+import { acceptInvite, changePassword, requestPasswordReset, resetPassword } from "@/server/services/accounts";
+import { requireActor } from "@/server/session";
+import { toActionError } from "@/server/errors";
+import type { FormState } from "@/components/form-bits";
+
+async function ip() {
+  const h = await headers();
+  return (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "unknown").trim().slice(0, 64);
+}
+
+const LOGIN_MESSAGES: Record<string, string> = {
+  invalid: "Email or password is incorrect.",
+  locked: "Too many failed attempts. The account is locked for 15 minutes.",
+  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
+};
+
+export async function loginAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const email = String(formData.get("email") ?? "").slice(0, 254);
+  const password = String(formData.get("password") ?? "").slice(0, 256);
+  if (!email || !password) return { ok: false, error: "Enter your email and password." };
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/" });
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof CredentialsSignin) return { ok: false, error: LOGIN_MESSAGES[e.code] ?? LOGIN_MESSAGES.invalid };
+    if (e instanceof AuthError) return { ok: false, error: "Sign-in failed. Please try again." };
+    throw e; // NEXT_REDIRECT on success
+  }
+}
+
+export async function logoutAction() {
+  await signOut({ redirectTo: "/login" });
+}
+
+export async function forgotPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  await connectDb();
+  await requestPasswordReset(String(formData.get("email") ?? "").slice(0, 254), await ip());
+  return { ok: true, message: "If an active account exists for that email, a reset link has been sent. It expires in 60 minutes." };
+}
+
+export async function resetPasswordAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  try {
+    await connectDb();
+    await resetPassword(token, password);
+  } catch (e) {
+    return toActionError(e);
+  }
+  redirect("/login?reset=1");
+}
+
+export async function acceptInviteAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  let email: string;
+  try {
+    await connectDb();
+    ({ email } = await acceptInvite(token, password));
+  } catch (e) {
+    return toActionError(e);
+  }
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/" });
+  } catch (e) {
+    if (e instanceof AuthError) redirect("/login?activated=1");
+    throw e;
+  }
+  return { ok: true };
+}
+
+export async function changePasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const current = String(formData.get("current") ?? "");
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  let email: string;
+  try {
+    await connectDb();
+    const actor = await requireActor({ allowPasswordChange: true });
+    email = actor.email;
+    await changePassword(actor, current, password);
+  } catch (e) {
+    return toActionError(e);
+  }
+  // Password change revokes all sessions (including this one); sign in again with the new password.
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/?pw=1" });
+  } catch (e) {
+    if (e instanceof AuthError) redirect("/login");
+    throw e;
+  }
+  return { ok: true };
+}

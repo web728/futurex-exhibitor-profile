@@ -1,0 +1,108 @@
+import { randomUUID, createHash } from "node:crypto";
+import { Types } from "mongoose";
+import { Asset, type AssetDoc } from "@/server/models";
+import { ASSET_RULES, type AssetKind } from "@/lib/constants";
+import { sanitizeFilename } from "@/lib/sanitize";
+import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
+import { badRequest, forbidden, notFound } from "@/server/errors";
+import { consumeRateLimit } from "@/server/security/rate-limit";
+import { getStorage } from "@/server/storage";
+import { audit } from "@/server/audit";
+
+/** Detect the real file type from magic bytes. Client-provided MIME types are never trusted. */
+export function sniffMime(buf: Buffer): string | null {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length >= 5 && buf.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
+  if (buf.length >= 12 && buf.subarray(4, 8).toString("latin1") === "ftyp") {
+    const brand = buf.subarray(8, 12).toString("latin1");
+    // ISO base media brands commonly used for MP4 (excludes QuickTime "qt  " and HEIC images)
+    if (/^(isom|iso2|iso4|iso5|iso6|mp41|mp42|avc1|M4V |MSNV|dash|f4v )$/.test(brand)) return "video/mp4";
+  }
+  return null;
+}
+
+const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "application/pdf": "pdf", "video/mp4": "mp4" };
+
+export interface UploadInput {
+  kind: AssetKind;
+  filename: string;
+  data: Buffer;
+  companyId?: string | null;
+}
+
+export function validateUpload(kind: AssetKind, data: Buffer): { mime: string } {
+  const rule = ASSET_RULES[kind];
+  if (!rule) throw badRequest("Unknown upload type.");
+  if (data.length === 0) throw badRequest("The file is empty.");
+  const tooBig = rule.strictlyUnder ? data.length >= rule.maxBytes : data.length > rule.maxBytes;
+  if (tooBig) {
+    const mb = rule.maxBytes / 1024 / 1024;
+    throw badRequest(rule.strictlyUnder ? `File must be strictly under ${mb} MB.` : `File must be at most ${mb} MB.`);
+  }
+  const mime = sniffMime(data);
+  if (!mime || !rule.mimes.includes(mime)) throw badRequest(`Invalid file type. Allowed: ${rule.label}.`);
+  if (mime === "application/pdf" && /\/(JavaScript|JS|Launch|EmbeddedFile)\b/.test(data.toString("latin1"))) {
+    throw badRequest("PDF files containing scripts, launch actions or embedded files are not accepted.");
+  }
+  return { mime };
+}
+
+export async function uploadAsset(actor: Actor, input: UploadInput): Promise<AssetDoc> {
+  await consumeRateLimit("upload", actor.userId, 120, 3600);
+  let companyId: Types.ObjectId | null;
+  if (input.kind === "catalogue_image") {
+    assertAdmin(actor);
+    if (actor.role !== "super_admin") throw forbidden("Only the super admin can change catalogue images.");
+    companyId = null;
+  } else {
+    companyId = resolveCompanyId(actor, input.companyId ?? null);
+  }
+  const { mime } = validateUpload(input.kind, input.data);
+  const eventId = oid(actor.eventId);
+  const storageKey = `${eventId.toString()}/${companyId ? companyId.toString() : "catalogue"}/${input.kind}/${randomUUID()}.${EXT[mime]}`;
+  const originalName = sanitizeFilename(input.filename, `${input.kind}.${EXT[mime]}`);
+  await getStorage().put(storageKey, input.data, mime);
+  const doc = await Asset.create({
+    eventId,
+    companyId,
+    kind: input.kind,
+    storageKey,
+    originalName,
+    mime,
+    size: input.data.length,
+    sha256: createHash("sha256").update(input.data).digest("hex"),
+    scanStatus: "not_scanned",
+    uploadedBy: oid(actor.userId),
+  });
+  await audit(actor, "asset.uploaded", { type: "asset", id: doc._id, companyId }, { kind: input.kind, size: input.data.length, mime });
+  return doc.toObject() as AssetDoc;
+}
+
+/** Authorise access to an asset. Exhibitors can only see their own company's files. */
+export async function getAuthorizedAsset(actor: Actor, assetId: string): Promise<AssetDoc> {
+  const asset = await Asset.findOne({ _id: oid(assetId), eventId: oid(actor.eventId), deletedAt: null }).lean<AssetDoc>();
+  if (!asset) throw notFound();
+  if (asset.kind === "catalogue_image") return asset; // furniture illustrations: any signed-in user
+  if (isAdmin(actor)) return asset;
+  if (!actor.companyId || !asset.companyId || asset.companyId.toString() !== actor.companyId) throw notFound(); // 404, not 403: no existence oracle
+  return asset;
+}
+
+/** Check that referenced asset ids belong to this company/event and are of the expected kind. */
+export async function assertAssetsOwned(eventId: Types.ObjectId, companyId: Types.ObjectId, refs: { id: string | null; kind: AssetKind }[]) {
+  const ids = refs.filter((r) => r.id).map((r) => ({ id: oid(r.id!), kind: r.kind }));
+  if (!ids.length) return;
+  const found = await Asset.find({ _id: { $in: ids.map((i) => i.id) }, eventId, companyId, deletedAt: null }, { kind: 1 }).lean();
+  const map = new Map(found.map((f) => [f._id.toString(), f.kind]));
+  for (const r of ids) {
+    if (map.get(r.id.toString()) !== r.kind) throw badRequest("One of the attached files is invalid. Please upload it again.");
+  }
+}
+
+export async function assetSummaries(ids: (string | null | undefined)[]) {
+  const valid = ids.filter((i): i is string => !!i && Types.ObjectId.isValid(i));
+  if (!valid.length) return new Map<string, { id: string; name: string; size: number; mime: string; kind: AssetKind }>();
+  const docs = await Asset.find({ _id: { $in: valid.map((i) => new Types.ObjectId(i)) }, deletedAt: null }).lean<AssetDoc[]>();
+  return new Map(docs.map((d) => [d._id.toString(), { id: d._id.toString(), name: d.originalName, size: d.size, mime: d.mime, kind: d.kind }]));
+}

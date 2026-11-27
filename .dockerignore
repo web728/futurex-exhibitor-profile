@@ -1,0 +1,15 @@
+node_modules
+.next
+.data
+backups
+.env
+.env.*
+!.env.example
+playwright-report
+test-results
+coverage
+*.pdf
+*.docx
+5th mining.png
+futurex.png
+reference

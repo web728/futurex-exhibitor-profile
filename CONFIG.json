@@ -1,0 +1,150 @@
+{
+    "event":  {
+                  "name":  "Odisha Mining \u0026 Infrastructure International Expo 2027",
+                  "edition":  5,
+                  "start":  "2027-01-07",
+                  "end":  "2027-01-10",
+                  "venue":  "Baramunda Ground, Bhubaneswar, Odisha, India",
+                  "timezone":  "Asia/Kolkata",
+                  "currency":  "INR",
+                  "visitorHours":  {
+                                       "open":  "11:00",
+                                       "close":  "20:00"
+                                   },
+                  "closing":  "2027-01-10T20:00+05:30"
+              },
+    "gstPercent":  18,
+    "power":  {
+                  "singlePhaseINRPerKW":  3000,
+                  "threePhaseINRPerKW":  4000,
+                  "billing":  "sum buildup and show kW by phase, multiply once"
+              },
+    "furniture":  [
+                      {
+                          "name":  "Black Leather Chair",
+                          "priceINR":  800
+                      },
+                      {
+                          "name":  "Glass Round Table",
+                          "priceINR":  2500
+                      },
+                      {
+                          "name":  "Information Counter",
+                          "priceINR":  2000
+                      },
+                      {
+                          "name":  "Shelf",
+                          "priceINR":  1000
+                      },
+                      {
+                          "name":  "Folding Brochure Rack",
+                          "priceINR":  2000
+                      },
+                      {
+                          "name":  "100W Spot Light",
+                          "priceINR":  1000
+                      },
+                      {
+                          "name":  "5A Power Socket",
+                          "priceINR":  1000
+                      },
+                      {
+                          "name":  "150W Metal Light",
+                          "priceINR":  2500
+                      },
+                      {
+                          "name":  "TV",
+                          "priceINR":  10000
+                      }
+                  ],
+    "shellFacilities":  [
+                            {
+                                "minArea":  9,
+                                "maxArea":  12,
+                                "table":  1,
+                                "chair":  2,
+                                "spotlight":  3,
+                                "dustbin":  1,
+                                "socket":  1,
+                                "provisional":  false
+                            },
+                            {
+                                "minArea":  15,
+                                "maxArea":  18,
+                                "table":  2,
+                                "chair":  4,
+                                "spotlight":  6,
+                                "dustbin":  2,
+                                "socket":  2,
+                                "provisional":  false
+                            },
+                            {
+                                "minArea":  20,
+                                "maxArea":  36,
+                                "table":  3,
+                                "chair":  6,
+                                "spotlight":  12,
+                                "dustbin":  3,
+                                "socket":  3,
+                                "provisional":  false
+                            },
+                            {
+                                "minArea":  45,
+                                "maxArea":  45,
+                                "table":  4,
+                                "chair":  8,
+                                "spotlight":  15,
+                                "dustbin":  4,
+                                "socket":  4,
+                                "provisional":  true
+                            },
+                            {
+                                "minArea":  54,
+                                "maxArea":  54,
+                                "table":  5,
+                                "chair":  10,
+                                "spotlight":  18,
+                                "dustbin":  5,
+                                "socket":  5,
+                                "provisional":  true
+                            }
+                        ],
+    "unmatchedArea":  "admin allocation required",
+    "depositINR":  25000,
+    "depositAutoGST":  false,
+    "indoorMaxHeightFeet":  10,
+    "outdoorMaxHeightFeet":  null,
+    "deadlines":  {
+                      "design":  "2026-12-14T23:59+05:30",
+                      "machinery":  "2026-12-14T23:59+05:30",
+                      "catalogue":  "2026-12-15T23:59+05:30",
+                      "fascia":  "2026-12-18T23:59+05:30",
+                      "furniture":  "2026-12-18T23:59+05:30",
+                      "power":  "2026-12-18T23:59+05:30",
+                      "badges":  "2026-12-28T23:59+05:30",
+                      "possession":  "2026-12-28T23:59+05:30"
+                  },
+    "schedule":  {
+                     "status":  "provisional",
+                     "source":  "docs/2027_PROVISIONAL_SCHEDULE.md"
+                 },
+    "publishedContacts":  [
+
+                          ],
+    "mapUrl":  null,
+    "branding":  {
+                     "primary":  "#202222",
+                     "secondary":  "#FAA819",
+                     "darkGrey":  "#3A3A3A",
+                     "grey":  "#6F7070",
+                     "font":  "Montserrat",
+                     "displayFont":  "Anton",
+                     "eventLogo":  "5th mining.png",
+                     "organizerLogo":  "futurex.png"
+                 },
+    "machinery":  {
+                      "liveDemonstration":  false,
+                      "indoorTechnicalReviewHeightMetres":  3
+                  },
+    "proFormaStatement":  "A pro forma invoice will be issued by the organizers."
+}

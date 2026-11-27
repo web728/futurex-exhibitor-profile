@@ -1,0 +1,69 @@
+import "server-only";
+import { cache } from "react";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
+import { connectDb } from "@/server/db";
+import { Company, Membership, User, type UserDoc } from "@/server/models";
+import { getCurrentEvent } from "@/server/services/event";
+import { unauthenticated, forbidden } from "@/server/errors";
+import type { Actor } from "@/server/actor";
+
+export interface SessionInfo {
+  actor: Actor;
+  mustChangePassword: boolean;
+}
+
+/**
+ * Resolve the signed-in principal for this request. The JWT alone is never trusted: the user must
+ * still be active, the session version must match (revocation), and exhibitors must have a
+ * membership in the current event for a non-cancelled company.
+ */
+export const getSession = cache(async (): Promise<SessionInfo | null> => {
+  const session = await auth();
+  const uid = session?.user?.id;
+  if (!uid || !/^[a-f0-9]{24}$/.test(uid)) return null;
+  await connectDb();
+  const user = await User.findById(uid).lean<UserDoc>();
+  if (!user || user.status !== "active" || user.sessionVersion !== session.user.sv) return null;
+  const event = await getCurrentEvent();
+  let companyId: string | null = null;
+  if (user.role === "exhibitor") {
+    const m = await Membership.findOne({ eventId: event._id, userId: user._id }).lean();
+    if (!m) return null;
+    const company = await Company.findById(m.companyId, { status: 1 }).lean();
+    if (!company || company.status === "cancelled") return null;
+    companyId = m.companyId.toString();
+  }
+  const h = await headers();
+  const ip = (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim().slice(0, 64);
+  return {
+    actor: { userId: user._id.toString(), role: user.role, email: user.email, name: user.name, eventId: event._id.toString(), companyId, ip },
+    mustChangePassword: user.mustChangePassword,
+  };
+});
+
+/** For Server Actions / route handlers: throws instead of redirecting. */
+export async function requireActor(opts: { allowPasswordChange?: boolean } = {}): Promise<Actor> {
+  const s = await getSession();
+  if (!s) throw unauthenticated();
+  if (s.mustChangePassword && !opts.allowPasswordChange) throw forbidden("Change your temporary password first.");
+  return s.actor;
+}
+
+export async function requireExhibitorPage(): Promise<Actor> {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  if (s.mustChangePassword) redirect("/account/password");
+  if (s.actor.role !== "exhibitor") redirect("/admin");
+  return s.actor;
+}
+
+export async function requireAdminPage(opts: { superOnly?: boolean } = {}): Promise<Actor> {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  if (s.mustChangePassword) redirect("/account/password");
+  if (s.actor.role === "exhibitor") redirect("/portal");
+  if (opts.superOnly && s.actor.role !== "super_admin") redirect("/admin?denied=1");
+  return s.actor;
+}

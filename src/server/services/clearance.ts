@@ -1,0 +1,105 @@
+import { Types } from "mongoose";
+import { Clearance, Counter, Event, ModuleSubmission, type ClearanceDoc, type EventDoc } from "@/server/models";
+import { assertAdmin, oid, type Actor } from "@/server/actor";
+import { audit } from "@/server/audit";
+import { badRequest } from "@/server/errors";
+import { notifyCompany } from "./notify";
+
+export type ClearanceField = "fullPayment" | "organizerDues" | "contractorDues" | "exitReleased" | "bonafideReleased";
+
+const LABELS: Record<ClearanceField, string> = {
+  fullPayment: "Full payment",
+  organizerDues: "Organizer dues",
+  contractorDues: "Contractor dues",
+  exitReleased: "Exit Gate Pass release",
+  bonafideReleased: "Bonafide Exhibitor Certificate release",
+};
+
+/**
+ * Record a manual confirmation. There is no ledger or payment module – staff confirm offline checks.
+ * Guards: exit release needs organizer + contractor dues (or N/A); bonafide needs full payment.
+ */
+export async function setClearance(actor: Actor, companyId: string, field: ClearanceField, value: boolean, note = "", notApplicable = false) {
+  assertAdmin(actor);
+  const eventId = oid(actor.eventId);
+  const cid = oid(companyId);
+  const current =
+    (await Clearance.findOne({ eventId, companyId: cid }).lean<ClearanceDoc>()) ??
+    ((await Clearance.create({ eventId, companyId: cid })).toObject() as ClearanceDoc);
+
+  if (value && field === "exitReleased") {
+    if (!current.organizerDues?.value) throw badRequest("Confirm organizer dues are cleared before releasing the exit pass.");
+    if (!(current.contractorDues?.value || current.contractorDues?.notApplicable)) throw badRequest("Confirm contractor dues are cleared (or not applicable) before releasing the exit pass.");
+  }
+  if (value && field === "bonafideReleased" && !current.fullPayment?.value) throw badRequest("Confirm full payment before releasing the bonafide certificate.");
+  if (!value && field === "fullPayment" && current.bonafideReleased?.value) throw badRequest("Withdraw the bonafide certificate before un-confirming payment.");
+  if (!value && (field === "organizerDues" || field === "contractorDues") && current.exitReleased?.value) throw badRequest("Withdraw the exit release first.");
+
+  const now = new Date();
+  const set: Record<string, unknown> = {
+    [`${field}.value`]: value,
+    [`${field}.by`]: oid(actor.userId),
+    [`${field}.byName`]: actor.name,
+    [`${field}.at`]: now,
+    [`${field}.note`]: note.slice(0, 500),
+  };
+  if (field === "contractorDues") set["contractorDues.notApplicable"] = notApplicable && !value ? true : notApplicable;
+  await Clearance.updateOne({ _id: current._id }, { $set: set, $inc: { version: 1 } });
+  await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable });
+
+  if (value && field === "exitReleased") {
+    await notifyCompany(eventId, cid, { title: "Exit pass unlocked", body: "Dues clearance is confirmed. You can now prepare and submit your exit pass.", link: "/portal/passes", key: `exit-released:${cid}:${now.getTime()}` });
+  }
+  if (value && field === "bonafideReleased") {
+    await notifyCompany(eventId, cid, { title: "Bonafide exhibitor certificate available", body: "Your bonafide exhibitor certificate can now be downloaded from the portal.", link: "/portal/documents", key: `bonafide:${cid}:${now.getTime()}` });
+  }
+  return LABELS[field];
+}
+
+const DOC_CODES = { possession: "PA", bonafide: "BC" } as const;
+
+/** Assign a stable document number on first issue (atomic counter; never changes afterwards). */
+async function ensureDocumentNumber(eventId: Types.ObjectId, companyId: Types.ObjectId, kind: keyof typeof DOC_CODES): Promise<string> {
+  const existing = await Clearance.findOne({ eventId, companyId }, { documentNumbers: 1 }).lean<ClearanceDoc>();
+  if (existing?.documentNumbers?.[kind]) return existing.documentNumbers[kind]!;
+  const event = await Event.findById(eventId, { passPrefix: 1 }).lean<EventDoc>();
+  const c = await Counter.findOneAndUpdate({ _id: `${eventId.toString()}:${DOC_CODES[kind]}` }, { $inc: { seq: 1 } }, { upsert: true, new: true }).lean();
+  const number = `${event?.passPrefix ?? "DOC"}-${DOC_CODES[kind]}-${String(c!.seq).padStart(4, "0")}`;
+  // Set only if still unset; under a race the first writer wins and the other counter value is simply skipped.
+  await Clearance.updateOne({ eventId, companyId, [`documentNumbers.${kind}`]: null }, { $set: { [`documentNumbers.${kind}`]: number } });
+  const after = await Clearance.findOne({ eventId, companyId }, { documentNumbers: 1 }).lean<ClearanceDoc>();
+  return after?.documentNumbers?.[kind] ?? number;
+}
+
+export interface IssuedDocument {
+  kind: "possession" | "bonafide";
+  available: boolean;
+  number: string | null;
+  issuedAt: Date | null;
+}
+
+export async function documentAvailability(eventId: string, companyId: string) {
+  const ev = oid(eventId);
+  const cid = oid(companyId);
+  const [clearance, possession] = await Promise.all([
+    Clearance.findOne({ eventId: ev, companyId: cid }).lean<ClearanceDoc>(),
+    ModuleSubmission.findOne({ eventId: ev, companyId: cid, module: "possession" }, { status: 1, review: 1, submitted: 1, revision: 1 }).lean(),
+  ]);
+  const possessionAuthorized = possession?.status === "approved";
+  const bonafideReleased = !!clearance?.bonafideReleased?.value && !!clearance?.fullPayment?.value;
+  const documents: IssuedDocument[] = [
+    {
+      kind: "possession",
+      available: possessionAuthorized,
+      number: possessionAuthorized ? await ensureDocumentNumber(ev, cid, "possession") : (clearance?.documentNumbers?.possession ?? null),
+      issuedAt: possessionAuthorized ? (possession?.review?.at ?? null) : null,
+    },
+    {
+      kind: "bonafide",
+      available: bonafideReleased,
+      number: bonafideReleased ? await ensureDocumentNumber(ev, cid, "bonafide") : (clearance?.documentNumbers?.bonafide ?? null),
+      issuedAt: bonafideReleased ? (clearance?.bonafideReleased?.at ?? null) : null,
+    },
+  ];
+  return { possessionAuthorized, bonafideReleased, clearance, possession, documents };
+}

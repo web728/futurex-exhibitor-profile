@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+
+# next
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# local data: database files, private uploads, simulated mail, backups
+.data/
+backups/
+
+# env
+.env
+.env.*
+.env.example
+
+# tests
+playwright-report/
+test-results/
+coverage/
+
+# Private historical reference files (contain sample exhibitor data, signatures and old bank details).
+# Keep them out of version control and out of any deployment artefact.
+/*.pdf
+/*.docx
+/5th mining.png
+/futurex.png
+/reference/
+
+# release artefacts
+/release/

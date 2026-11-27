@@ -1,0 +1,159 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { requireExhibitorPage } from "@/server/session";
+import { oid } from "@/server/actor";
+import { buildCompanyRows } from "@/server/services/dashboard";
+import { getConfig, getCurrentEvent } from "@/server/services/event";
+import { listNotifications } from "@/server/services/notify";
+import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, Progress, buttonVariants } from "@/components/ui";
+import { StatusBadge } from "@/components/status-badge";
+import { ExhibitionFacts } from "@/components/schedule-view";
+import { MODULE_LABELS, MODULE_PATHS, SCHEME_LABELS } from "@/lib/constants";
+import { formatIST, formatISTDate } from "@/lib/dates";
+import { badgeCap } from "@/lib/calc";
+import { cn } from "@/lib/utils";
+
+export const metadata: Metadata = { title: "Dashboard" };
+export const dynamic = "force-dynamic";
+
+const DONE = ["submitted", "approved", "not_required"];
+
+export default async function PortalHome({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const actor = await requireExhibitorPage();
+  const sp = await searchParams;
+  const [rows, config, event, notes] = await Promise.all([
+    buildCompanyRows(oid(actor.eventId), { _id: oid(actor.companyId!) }),
+    getConfig(actor.eventId),
+    getCurrentEvent(),
+    listNotifications(actor.userId, 5),
+  ]);
+  const row = rows[0];
+  if (!row) return <Alert tone="bad">Company not found.</Alert>;
+  const { company, stall } = row;
+  const applicable = row.modules.filter((m) => m.applicability !== "not_applicable");
+  const pending = applicable.filter((m) => !DONE.includes(m.status) || m.awaitingApproval);
+  const upcoming = applicable
+    .filter((m) => m.deadline && !m.overdue && !DONE.includes(m.status))
+    .sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime())
+    .slice(0, 4);
+  return (
+    <>
+      <PageHeader title={company.displayName || company.legalName} />
+      {sp.pw ? <Alert tone="ok" className="mb-6" title="Password changed." /> : null}
+      {!row.profileComplete || !stall ? (
+        <Alert tone="warn" className="mb-6">
+          <span className="flex flex-wrap gap-x-4 gap-y-1 font-semibold">
+            {!row.profileComplete ? (
+              <Link href="/portal/profile" className="underline">
+                Complete Company Profile
+              </Link>
+            ) : null}
+            {!stall ? (
+              <Link href="/portal/stall" className="underline">
+                Add Stall Details
+              </Link>
+            ) : null}
+          </span>
+        </Alert>
+      ) : null}
+
+      <Card className="mb-6">
+        <CardBody>
+          <ExhibitionFacts event={event} config={config} />
+        </CardBody>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card>
+          <CardHeader title="Progress" />
+          <CardBody className="space-y-2">
+            <Progress value={row.progress} label="Overall completion" />
+            <p className="text-sm text-steel">
+              {row.doneCount} of {row.applicableCount} forms complete
+              {row.overdueCount ? <span className="font-semibold text-bad"> · {row.overdueCount} overdue</span> : null}
+            </p>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHeader title="Stall" actions={stall ? <Link href="/portal/stall" className="text-xs font-semibold underline">View</Link> : null} />
+          <CardBody className="text-sm">
+            {stall ? (
+              <>
+                <p className="font-display text-2xl">
+                  {stall.hall} · {stall.stallNumber}
+                </p>
+                <p className="text-steel">
+                  {stall.areaSqm} m² · {SCHEME_LABELS[stall.scheme]} · {badgeCap(stall.areaSqm, stall.badgeOverride)} badges
+                </p>
+                {row.duplicateStall ? <Badge tone="warn">Under Review</Badge> : null}
+              </>
+            ) : (
+              <p className="text-steel">Not added</p>
+            )}
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHeader title="Upcoming Deadlines" actions={<Link href="/portal/schedule" className="text-xs font-semibold underline">Schedule</Link>} />
+          <CardBody className="p-0">
+            {upcoming.length ? (
+              <ul className="divide-y divide-line text-sm">
+                {upcoming.map((m) => (
+                  <li key={m.module} className="flex items-baseline justify-between gap-3 px-5 py-2">
+                    <Link href={`/portal/${MODULE_PATHS[m.module]}`} className="font-semibold hover:underline">
+                      {MODULE_LABELS[m.module]}
+                    </Link>
+                    <span className="whitespace-nowrap text-xs text-steel">{formatISTDate(m.deadline)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-3 text-sm text-steel">{pending.length ? "No upcoming deadlines." : "All forms complete."}</p>
+            )}
+          </CardBody>
+        </Card>
+      </div>
+
+      <h2 className="mt-8 text-sm font-bold uppercase tracking-[0.14em] text-ink-2">Forms</h2>
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {applicable.map((m) => (
+          <li key={m.module}>
+            <Link href={`/portal/${MODULE_PATHS[m.module]}`} className={cn("group flex h-full flex-col gap-2 border border-line bg-white p-4 hover:border-ink", m.overdue && "border-l-4 border-l-bad")}>
+              <span className="flex items-start justify-between gap-2">
+                <span className="font-semibold leading-snug">{MODULE_LABELS[m.module]}</span>
+                <ArrowRight className="size-4 shrink-0 text-steel group-hover:text-ink" aria-hidden />
+              </span>
+              <StatusBadge status={m.status} applicability={m.applicability} overdue={m.overdue} awaitingApproval={m.awaitingApproval} />
+              {m.deadline ? <span className="mt-auto text-xs text-steel">Due {formatISTDate(m.deadline)}</span> : null}
+            </Link>
+          </li>
+        ))}
+      </ul>
+
+      <Card className="mt-8">
+        <CardHeader
+          title="Announcements"
+          actions={
+            <Link href="/portal/notifications" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              View All
+            </Link>
+          }
+        />
+        <CardBody className="p-0">
+          {notes.length ? (
+            <ul className="divide-y divide-line">
+              {notes.map((n) => (
+                <li key={n._id.toString()} className="flex flex-wrap items-baseline justify-between gap-2 px-5 py-3 text-sm">
+                  <span className={n.readAt ? "" : "font-bold"}>{n.title}</span>
+                  <span className="text-xs text-steel">{formatIST(n.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="px-5 py-4 text-sm text-steel">No announcements yet.</p>
+          )}
+        </CardBody>
+      </Card>
+    </>
+  );
+}

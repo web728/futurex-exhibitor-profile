@@ -1,0 +1,131 @@
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { Readable } from "node:stream";
+
+export interface StorageAdapter {
+  name: "local" | "s3";
+  put(key: string, data: Buffer, contentType: string): Promise<void>;
+  getStream(key: string): Promise<Readable>;
+  getBuffer(key: string): Promise<Buffer>;
+  delete(key: string): Promise<void>;
+  /** Short-lived private download URL, or null when the app must stream the file itself. */
+  signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds?: number): Promise<string | null>;
+}
+
+const KEY_RE = /^[a-z0-9/_\-.]+$/i;
+function assertKey(key: string) {
+  if (!KEY_RE.test(key) || key.includes("..") || key.startsWith("/")) throw new Error("Invalid storage key");
+}
+
+/** Files live outside `public/`; they are only reachable through authorized route handlers. */
+export class LocalStorage implements StorageAdapter {
+  name = "local" as const;
+  constructor(private root: string) {}
+  private full(key: string) {
+    assertKey(key);
+    const p = path.resolve(this.root, key);
+    if (!p.startsWith(path.resolve(this.root))) throw new Error("Invalid storage path");
+    return p;
+  }
+  async put(key: string, data: Buffer) {
+    const p = this.full(key);
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    await fsp.writeFile(p, data, { flag: "wx" });
+  }
+  async getStream(key: string) {
+    const p = this.full(key);
+    await fsp.access(p);
+    return fs.createReadStream(p);
+  }
+  async getBuffer(key: string) {
+    return fsp.readFile(this.full(key));
+  }
+  async delete(key: string) {
+    await fsp.rm(this.full(key), { force: true });
+  }
+  async signedDownloadUrl() {
+    return null;
+  }
+}
+
+export class S3Storage implements StorageAdapter {
+  name = "s3" as const;
+  private clientPromise: Promise<import("@aws-sdk/client-s3").S3Client> | null = null;
+  constructor(
+    private bucket: string,
+    private opts: { region: string; endpoint?: string; accessKeyId?: string; secretAccessKey?: string; forcePathStyle?: boolean },
+  ) {}
+  private async client() {
+    this.clientPromise ??= import("@aws-sdk/client-s3").then(
+      ({ S3Client }) =>
+        new S3Client({
+          region: this.opts.region,
+          endpoint: this.opts.endpoint || undefined,
+          forcePathStyle: this.opts.forcePathStyle,
+          credentials:
+            this.opts.accessKeyId && this.opts.secretAccessKey ? { accessKeyId: this.opts.accessKeyId, secretAccessKey: this.opts.secretAccessKey } : undefined,
+        }),
+    );
+    return this.clientPromise;
+  }
+  async put(key: string, data: Buffer, contentType: string) {
+    assertKey(key);
+    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+    await (await this.client()).send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: data, ContentType: contentType, ServerSideEncryption: "AES256" }));
+  }
+  async getStream(key: string) {
+    assertKey(key);
+    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
+    const res = await (await this.client()).send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return res.Body as Readable;
+  }
+  async getBuffer(key: string) {
+    const stream = await this.getStream(key);
+    const chunks: Buffer[] = [];
+    for await (const c of stream) chunks.push(Buffer.from(c));
+    return Buffer.concat(chunks);
+  }
+  async delete(key: string) {
+    assertKey(key);
+    const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
+    await (await this.client()).send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+  async signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds = 300) {
+    assertKey(key);
+    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
+    const { getSignedUrl } = await import("@aws-sdk/s3-request-presigner");
+    const { contentDisposition } = await import("@/lib/sanitize");
+    return getSignedUrl(
+      await this.client(),
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: contentDisposition(filename), ResponseContentType: contentType }),
+      { expiresIn: expiresSeconds },
+    );
+  }
+}
+
+let storage: StorageAdapter | null = null;
+
+export function getStorage(): StorageAdapter {
+  if (storage) return storage;
+  if (process.env.STORAGE_PROVIDER === "s3") {
+    const bucket = process.env.S3_BUCKET;
+    const region = process.env.S3_REGION;
+    if (!bucket || !region) throw new Error("STORAGE_PROVIDER=s3 requires S3_BUCKET and S3_REGION");
+    storage = new S3Storage(bucket, {
+      region,
+      endpoint: process.env.S3_ENDPOINT,
+      accessKeyId: process.env.S3_ACCESS_KEY_ID,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true",
+    });
+  } else {
+    // Runtime data directory – must not be traced into the build output.
+    storage = new LocalStorage(path.resolve(/*turbopackIgnore: true*/ process.env.STORAGE_LOCAL_DIR || ".data/storage"));
+  }
+  return storage;
+}
+
+export function setStorageForTests(s: StorageAdapter | null) {
+  storage = s;
+}

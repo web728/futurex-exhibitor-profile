@@ -1,0 +1,75 @@
+import "server-only";
+import { plain } from "@/server/action";
+import { getModuleView, listRevisions } from "@/server/services/modules";
+import { getConfig } from "@/server/services/event";
+import { getBundleForActor } from "@/server/services/profile";
+import { assetSummaries } from "@/server/services/assets";
+import { listCatalogue } from "@/server/services/config";
+import { badgeCap } from "@/lib/calc";
+import { formatINR } from "@/lib/money";
+import { renderTerms } from "@/server/defaults";
+import type { Actor } from "@/server/actor";
+import type { ModuleKey } from "@/lib/constants";
+import type { CatalogueData, DesignData } from "@/lib/schemas";
+import type { CatalogueEntry } from "@/components/modules/simple-forms";
+
+/** Everything a module page needs, for exhibitors (own company) or admins (companyId given). */
+export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: K, companyId?: string) {
+  const [view, revisions, config, bundle] = await Promise.all([
+    getModuleView(actor, module, companyId),
+    listRevisions(actor, module, companyId),
+    getConfig(actor.eventId),
+    getBundleForActor(actor, companyId),
+  ]);
+  const extra: Record<string, unknown> = {};
+  if (module === "furniture") {
+    const items = await listCatalogue(actor.eventId);
+    extra.catalogue = items.map<CatalogueEntry>((i) => ({
+      id: i._id.toString(),
+      name: i.name,
+      description: i.description,
+      unitPricePaise: i.unitPricePaise,
+      enabled: i.enabled,
+      image: i.imageAssetId ? `/api/assets/${i.imageAssetId.toString()}?inline=1` : i.defaultImage || "/furniture/generic.svg",
+      imageCredit: i.imageCredit,
+    }));
+  }
+  if (module === "catalogue") {
+    const d = view.data as CatalogueData;
+    const s = view.submitted as CatalogueData | null;
+    const ids = [d.logoAssetId, d.brochureAssetId, d.videoAssetId, ...d.productPhotoAssetIds, s?.logoAssetId, s?.brochureAssetId, s?.videoAssetId, ...(s?.productPhotoAssetIds ?? [])];
+    extra.assets = Object.fromEntries(await assetSummaries(ids));
+  }
+  if (module === "design") {
+    const d = view.data as DesignData;
+    extra.assets = Object.fromEntries(await assetSummaries([d.designPdfAssetId, (view.submitted as DesignData | null)?.designPdfAssetId]));
+    extra.terms = {
+      version: config.terms.design.version,
+      title: config.terms.design.title,
+      body: renderTerms(config.terms.design.body, { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: formatINR(config.depositPaise) }),
+    };
+  }
+  const c = bundle.company;
+  return {
+    view: plain(view),
+    revisions: plain(revisions),
+    config: plain({
+      gstBps: config.gstBps,
+      power: config.power,
+      depositText: formatINR(config.depositPaise),
+      indoorMaxHeightFeet: config.indoorMaxHeightFeet,
+      shellBands: config.shellBands,
+    }),
+    bundle: plain(bundle),
+    badgeCap: badgeCap(bundle.stall?.areaSqm, bundle.stall?.badgeOverride ?? null),
+    profile: {
+      name: c.legalName,
+      address: [c.address?.line1, c.address?.line2, c.address?.city, c.address?.state, c.address?.postalCode, c.country].filter(Boolean).join(", "),
+      contact: [c.contact?.name, c.contact?.designation, c.contact?.phone, c.contact?.email].filter(Boolean).join(" · "),
+      website: c.website,
+    },
+    extra: plain(extra),
+  };
+}
+
+export type ModulePageData = Awaited<ReturnType<typeof loadModulePage>>;

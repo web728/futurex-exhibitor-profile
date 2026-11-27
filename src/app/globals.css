@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #202222;
+  --color-ink-2: #3a3a3a;
+  --color-steel: #6f7070;
+  --color-mist: #f3f3f2;
+  --color-line: #dcdcdb;
+  --color-hazard: #faa819;
+  --color-hazard-soft: #fff4de;
+  --color-ok: #1f7a4d;
+  --color-ok-soft: #e6f4ec;
+  --color-warn: #8a5a00;
+  --color-warn-soft: #fff4de;
+  --color-bad: #b3261e;
+  --color-bad-soft: #fdecea;
+  --color-info: #1d4f91;
+  --color-info-soft: #e8eff9;
+  --font-sans: "Montserrat", ui-sans-serif, system-ui, "Segoe UI", Arial, sans-serif;
+  --font-display: "Anton", "Montserrat", Impact, sans-serif;
+  --radius-sm: 2px;
+  --radius: 3px;
+}
+
+@layer base {
+  html {
+    color: var(--color-ink);
+    background: #ffffff;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-hazard);
+    outline-offset: 2px;
+  }
+  /* Dark surfaces get a light inner ring so focus stays visible */
+  .surface-dark :focus-visible {
+    outline-color: var(--color-hazard);
+    box-shadow: 0 0 0 2px var(--color-ink);
+  }
+  h1,
+  h2,
+  h3 {
+    line-height: 1.2;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility hazard-stripe {
+  background-image: repeating-linear-gradient(-45deg, var(--color-hazard) 0 10px, var(--color-ink) 10px 20px);
+}
+
+@utility font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+  font-weight: 400;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
