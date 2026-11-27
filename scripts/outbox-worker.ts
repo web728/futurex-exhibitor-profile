@@ -2,7 +2,7 @@
  * Durable outbox worker. Run continuously (systemd / container) or from cron with --once.
  *   npm run outbox:worker            → polls every OUTBOX_POLL_SECONDS (default 30)
  *   npm run outbox:worker -- --once  → processes due messages once and exits
- * Real email is only sent when EMAIL_PROVIDER=sendgrid is configured; otherwise messages are recorded
+ * * Real email is sent when EMAIL_PROVIDER=smtp is configured with valid SMTP credentials.
  * as "simulated". WhatsApp (AI Sense) is "skipped" until the provider's API documentation is supplied.
  */
 import { arg, connect, disconnect, loadEnv } from "./lib/connect";

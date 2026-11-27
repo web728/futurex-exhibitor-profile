@@ -68,7 +68,13 @@ export default async function CommunicationsPage({ searchParams }: { searchParam
     listOutbox(actor, { status: sp.status, page: Number(sp.page) || 1 }),
   ]);
   const list = companies.map((c) => ({ id: c._id.toString(), name: c.displayName || c.legalName }));
-  const emailMode = process.env.EMAIL_PROVIDER === "sendgrid" ? "SendGrid (live)" : "Local adapter – messages are recorded as SIMULATED, nothing is sent";
+const emailMode =
+  process.env.EMAIL_PROVIDER === "smtp"
+    ? "SMTP / Nodemailer (live)"
+    : process.env.EMAIL_PROVIDER === "local" ||
+        !process.env.EMAIL_PROVIDER
+      ? "Local adapter – messages are recorded as SIMULATED, nothing is sent"
+      : "Email provider is not configured correctly";
   const waMode = process.env.WHATSAPP_PROVIDER === "aisense" ? "AI Sense – adapter pending API documentation (messages SKIPPED)" : process.env.WHATSAPP_PROVIDER === "disabled" ? "Disabled" : "Local adapter (simulated)";
   return (
     <>

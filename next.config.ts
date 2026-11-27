@@ -37,7 +37,15 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   // Native / filesystem-dependent packages must not be bundled.
-  serverExternalPackages: ["pdfkit", "@node-rs/argon2", "exceljs", "mongoose", "jszip", "qrcode", "@sendgrid/mail"],
+ serverExternalPackages: [
+  "pdfkit",
+  "@node-rs/argon2",
+  "exceljs",
+  "mongoose",
+  "jszip",
+  "qrcode",
+  "nodemailer",
+],
   async headers() {
     const headers = [
       { key: "X-Content-Type-Options", value: "nosniff" },
