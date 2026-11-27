@@ -1,125 +1,399 @@
+
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Types } from "mongoose";
+
 import { requireAdminPage } from "@/server/session";
 import { loadModulePage } from "@/server/module-page-data";
 import { listApprovals } from "@/server/services/modules";
 import { AppError } from "@/server/errors";
-import { acknowledgeFlagsAction, grantUnlockAction, reviewModuleAction } from "@/app/actions/admin";
+
+import {
+  acknowledgeFlagsAction,
+  grantUnlockAction,
+  reviewModuleAction,
+} from "@/app/actions/admin";
+
 import { ModuleChrome } from "@/components/modules/module-chrome";
 import { ModuleForm } from "@/components/modules/module-form";
 import { ActionForm } from "@/components/action-form";
 import { SubmitButton } from "@/components/form-bits";
-import { Card, CardBody, CardHeader, Field, Input, Select, Textarea } from "@/components/ui";
-import { MODULE_KEYS, MODULE_LABELS, type ModuleKey } from "@/lib/constants";
-import { formatIST, toISTLocalInput } from "@/lib/dates";
 
-export const metadata: Metadata = { title: "Form review" };
+import {
+  Badge,
+  Card,
+  CardBody,
+  CardHeader,
+  Field,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui";
+
+import {
+  MODULE_KEYS,
+  MODULE_LABELS,
+  type ModuleKey,
+} from "@/lib/constants";
+
+import { formatIST, toISTLocalInput } from "@/lib/dates";
+import { cn } from "@/lib/utils";
+
+export const metadata: Metadata = {
+  title: "Form review",
+};
+
 export const dynamic = "force-dynamic";
 
-/** Default unlock window: 48 hours from now (computed per request on the server). */
 function defaultUnlockExpiry() {
-  return toISTLocalInput(new Date(Date.now() + 2 * 86400_000));
+  return toISTLocalInput(
+    new Date(Date.now() + 2 * 86400_000),
+  );
 }
 
-export default async function AdminModulePage({ params }: { params: Promise<{ companyId: string; module: string }> }) {
+const actionClass =
+  "h-auto min-h-10 w-full whitespace-normal px-3 py-2.5 leading-snug sm:w-auto";
+
+export default async function AdminModulePage({
+  params,
+}: {
+  params: Promise<{
+    companyId: string;
+    module: string;
+  }>;
+}) {
   const actor = await requireAdminPage();
   const { companyId, module: m } = await params;
-  if (!Types.ObjectId.isValid(companyId) || !(MODULE_KEYS as readonly string[]).includes(m)) notFound();
-  const moduleKey = m as ModuleKey;
-  let page;
-  try {
-    page = await loadModulePage(actor, moduleKey, companyId);
-  } catch (e) {
-    if (e instanceof AppError) notFound();
-    throw e;
+
+  if (
+    !Types.ObjectId.isValid(companyId) ||
+    !(MODULE_KEYS as readonly string[]).includes(m)
+  ) {
+    notFound();
   }
-  const approvals = await listApprovals(actor, moduleKey, companyId);
+
+  const moduleKey = m as ModuleKey;
+
+  let page;
+
+  try {
+    page = await loadModulePage(
+      actor,
+      moduleKey,
+      companyId,
+    );
+  } catch (error) {
+    if (error instanceof AppError) notFound();
+    throw error;
+  }
+
   const v = page.view;
-  const name = page.bundle.company.displayName || page.bundle.company.legalName;
-  const canReview = v.requiresApproval && !!v.submitted && v.status !== "not_required";
-  const unflagged = v.flags.filter((f) => !f.acknowledged).length;
+
+  const name =
+    page.bundle.company.displayName ||
+    page.bundle.company.legalName;
+
+  const canReview =
+    v.requiresApproval &&
+    !!v.submitted &&
+    v.status !== "not_required";
+
+  // Approval history is displayed only in the review panel.
+  const approvals = canReview
+    ? await listApprovals(actor, moduleKey, companyId)
+    : [];
+
+  const unflagged = v.flags.filter(
+    (flag) => !flag.acknowledged,
+  ).length;
+
   return (
     <ModuleChrome
       view={v}
       audience="admin"
       eyebrow={
-        <Link className="underline" href={`/admin/exhibitors/${companyId}`}>
+        <Link
+          className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:text-ink"
+          href={`/admin/exhibitors/${companyId}`}
+        >
           {name}
         </Link>
       }
-      description={`Admin view of ${MODULE_LABELS[moduleKey]}. Editing below creates a new revision with a reason${v.requiresApproval ? " and resets approval" : ""}.`}
+      description={`Admin view of ${
+        MODULE_LABELS[moduleKey]
+      }. Editing below creates a new revision with a reason${
+        v.requiresApproval
+          ? " and resets approval"
+          : ""
+      }.`}
       revisions={page.revisions}
     >
-      <div className="mb-8 grid gap-6 xl:grid-cols-3">
+      <div
+        className={cn(
+          "mb-6 grid min-w-0 items-start gap-5",
+          "sm:mb-8 sm:gap-6",
+          canReview
+            ? "2xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+            : "xl:grid-cols-2",
+        )}
+      >
+        {/* Review submitted revision */}
         {canReview ? (
-          <Card className="border-t-4 border-t-hazard xl:col-span-2">
-            <CardHeader title={`Review Revision ${v.revision}`} description={moduleKey === "possession" ? "Requires full payment confirmation and, for bare stalls, an approved stall design." : "The decision applies to this revision; a later revision resets it."} />
+          <Card className="min-w-0 border-t-4 border-t-hazard">
+            <CardHeader
+              title={`Review Revision ${v.revision}`}
+              description={
+                moduleKey === "possession"
+                  ? "Requires full payment confirmation and, for bare stalls, an approved stall design."
+                  : "The decision applies to this revision; a later revision resets it."
+              }
+            />
+
             <CardBody>
-              <ActionForm action={reviewModuleAction.bind(null, companyId, moduleKey, v.revision)}>
-                <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
-                  <Field label="Decision" htmlFor="decision" required>
-                    <Select id="decision" name="decision" defaultValue="">
+              <ActionForm
+                action={reviewModuleAction.bind(
+                  null,
+                  companyId,
+                  moduleKey,
+                  v.revision,
+                )}
+                className="space-y-4"
+              >
+                <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(170px,200px)_minmax(0,1fr)]">
+                  <Field
+                    label="Decision"
+                    htmlFor="decision"
+                    required
+                  >
+                    <Select
+                      id="decision"
+                      name="decision"
+                      defaultValue=""
+                      required
+                    >
                       <option value="" disabled>
                         Choose…
                       </option>
-                      <option value="approved">Approve</option>
-                      <option value="changes_requested">Request Changes</option>
-                      <option value="rejected">Reject</option>
+
+                      <option value="approved">
+                        Approve
+                      </option>
+
+                      <option value="changes_requested">
+                        Request Changes
+                      </option>
+
+                      <option value="rejected">
+                        Reject
+                      </option>
                     </Select>
                   </Field>
-                  <Field label="Reason / comments" htmlFor="reason" hint="Required for request changes and reject; sent to the exhibitor.">
-                    <Textarea id="reason" name="reason" rows={2} />
+
+                  <Field
+                    label="Reason / Comments"
+                    htmlFor="reason"
+                    hint="Required when requesting changes or rejecting. Sent to the exhibitor."
+                  >
+                    <Textarea
+                      id="reason"
+                      name="reason"
+                      rows={3}
+                      placeholder="Enter review comments..."
+                      className="min-h-28"
+                    />
                   </Field>
                 </div>
-                <SubmitButton variant="dark">Record Decision</SubmitButton>
+
+                <div className="border-t border-line pt-4">
+                  <SubmitButton
+                    variant="dark"
+                    className={actionClass}
+                  >
+                    Record Decision
+                  </SubmitButton>
+                </div>
               </ActionForm>
+
+              {/* Approval history */}
               {approvals.length ? (
-                <ul className="mt-4 space-y-1 border-t border-line pt-3 text-xs text-steel">
-                  {approvals.map((a) => (
-                    <li key={a._id.toString()}>
-                      r{a.revision}: {a.decision.replace("_", " ")} by {a.actorName} · {formatIST(a.createdAt)}
-                      {a.reason ? ` – ${a.reason}` : ""}
-                    </li>
-                  ))}
-                </ul>
+                <section className="mt-5 border-t border-line pt-4">
+                  <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-steel">
+                    Decision History
+                  </h3>
+
+                  <ul className="divide-y divide-line">
+                    {approvals.map((approval) => (
+                      <li
+                        key={approval._id.toString()}
+                        className="space-y-2 py-3 first:pt-0 last:pb-0"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone="neutral">
+                            Rev. {approval.revision}
+                          </Badge>
+
+                          <Badge
+                            tone={
+                              approval.decision === "approved"
+                                ? "ok"
+                                : approval.decision === "rejected"
+                                  ? "bad"
+                                  : "warn"
+                            }
+                            className="capitalize"
+                          >
+                            {approval.decision.replace(
+                              /_/g,
+                              " ",
+                            )}
+                          </Badge>
+                        </div>
+
+                        <p className="break-words text-xs leading-relaxed text-steel">
+                          By {approval.actorName} ·{" "}
+                          {formatIST(approval.createdAt)}
+                        </p>
+
+                        {approval.reason ? (
+                          <p className="break-words rounded-[3px] bg-mist/60 px-3 py-2.5 text-sm leading-relaxed text-ink-2">
+                            {approval.reason}
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ) : null}
             </CardBody>
           </Card>
         ) : null}
-        <Card>
-          <CardHeader title="Reopen Form" description={v.lock.deadline ? `Deadline ${formatIST(v.lock.deadline)}` : "No deadline set – form is open."} />
-          <CardBody>
-            <ActionForm action={grantUnlockAction.bind(null, companyId, moduleKey)} resetOnSuccess>
-              <Field label="Reason" htmlFor="unlock-reason" required>
-                <Input id="unlock-reason" name="reason" />
-              </Field>
-              <Field label="Reopen Until (IST)" htmlFor="unlock-exp" required hint="Max 30 days.">
-                <Input id="unlock-exp" name="expiresAt" type="datetime-local" defaultValue={defaultUnlockExpiry()} />
-              </Field>
-              <SubmitButton size="sm" variant="outline">
-                Reopen for Exhibitor
-              </SubmitButton>
-            </ActionForm>
-          </CardBody>
-        </Card>
-        {unflagged ? (
+
+        <div className="min-w-0 space-y-5 sm:space-y-6">
+          {/* Reopen form */}
           <Card>
-            <CardHeader title="Flags" />
+            <CardHeader
+              title="Reopen Form"
+              description={
+                v.lock.deadline
+                  ? `Deadline: ${formatIST(v.lock.deadline)}`
+                  : "No deadline set – form is open."
+              }
+            />
+
             <CardBody>
-              <ActionForm action={acknowledgeFlagsAction.bind(null, companyId, moduleKey)}>
-                <p className="text-sm">{unflagged} unacknowledged flag(s) shown above.</p>
-                <SubmitButton size="sm" variant="outline">
-                  Acknowledge Flags
-                </SubmitButton>
+              <ActionForm
+                action={grantUnlockAction.bind(
+                  null,
+                  companyId,
+                  moduleKey,
+                )}
+                resetOnSuccess
+                className="space-y-4"
+              >
+                <Field
+                  label="Reason"
+                  htmlFor="unlock-reason"
+                  required
+                >
+                  <Input
+                    id="unlock-reason"
+                    name="reason"
+                    placeholder="Reason for reopening"
+                    required
+                  />
+                </Field>
+
+                <Field
+                  label="Reopen Until (IST)"
+                  htmlFor="unlock-exp"
+                  required
+                  hint="Maximum unlock window: 30 days."
+                >
+                  <Input
+                    id="unlock-exp"
+                    name="expiresAt"
+                    type="datetime-local"
+                    defaultValue={defaultUnlockExpiry()}
+                    className="min-w-0"
+                    required
+                  />
+                </Field>
+
+                <div className="border-t border-line pt-4">
+                  <SubmitButton
+                    size="sm"
+                    variant="outline"
+                    className={actionClass}
+                  >
+                    Reopen Form
+                  </SubmitButton>
+                </div>
               </ActionForm>
             </CardBody>
           </Card>
-        ) : null}
+
+          {/* Outstanding flags */}
+          {unflagged ? (
+            <Card>
+              <CardHeader
+                title="Flags"
+                actions={
+                  <Badge tone="warn">
+                    {unflagged} pending
+                  </Badge>
+                }
+              />
+
+              <CardBody>
+                <ActionForm
+                  action={acknowledgeFlagsAction.bind(
+                    null,
+                    companyId,
+                    moduleKey,
+                  )}
+                  className="space-y-4"
+                >
+                  <p className="text-sm leading-relaxed text-ink-2">
+                    {unflagged} unacknowledged{" "}
+                    {unflagged === 1 ? "flag" : "flags"}{" "}
+                    shown above.
+                  </p>
+
+                  <SubmitButton
+                    size="sm"
+                    variant="outline"
+                    className={actionClass}
+                  >
+                    Acknowledge Flags
+                  </SubmitButton>
+                </ActionForm>
+              </CardBody>
+            </Card>
+          ) : null}
+        </div>
       </div>
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-[0.14em]">Submitted data {v.submitted ? `(revision ${v.revision})` : "(nothing submitted yet)"}</h2>
-      <ModuleForm moduleKey={moduleKey} page={page} mode="admin" />
+
+      {/* Submitted data */}
+      <section className="min-w-0">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+          <h2 className="text-sm font-bold uppercase tracking-[0.08em] text-ink">
+            Submitted Data
+          </h2>
+
+          <Badge tone="neutral">
+            {v.submitted
+              ? `Revision ${v.revision}`
+              : "Not submitted yet"}
+          </Badge>
+        </div>
+
+        <ModuleForm
+          moduleKey={moduleKey}
+          page={page}
+          mode="admin"
+        />
+      </section>
     </ModuleChrome>
   );
 }

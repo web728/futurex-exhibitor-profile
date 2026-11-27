@@ -1,40 +1,81 @@
+
 "use client";
 
-import * as React from "react";
-import { useActionState } from "react";
-import { FormMessage, type FormState } from "@/components/form-bits";
+import {
+  useActionState,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from "react";
+
+import {
+  FormMessage,
+  type FormState,
+} from "@/components/form-bits";
+
 import { cn } from "@/lib/utils";
 
-/** Plain <form> bound to a Server Action, with inline result message. Works without JS too. */
+interface ActionFormProps {
+  action: (
+    prev: FormState,
+    fd: FormData,
+  ) => Promise<FormState>;
+
+  children: ReactNode;
+  className?: string;
+  confirm?: string;
+  resetOnSuccess?: boolean;
+}
+
 export function ActionForm({
   action,
   children,
   className,
   confirm,
-  resetOnSuccess,
-}: {
-  action: (prev: FormState, fd: FormData) => Promise<FormState>;
-  children: React.ReactNode;
-  className?: string;
-  confirm?: string;
-  resetOnSuccess?: boolean;
-}) {
-  const [state, formAction] = useActionState(action, null);
-  const ref = React.useRef<HTMLFormElement>(null);
-  React.useEffect(() => {
-    if (state?.ok && resetOnSuccess) ref.current?.reset();
+  resetOnSuccess = false,
+}: ActionFormProps) {
+  const [state, formAction, pending] =
+    useActionState(action, null);
+
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Reset fields only after a successful response.
+  useEffect(() => {
+    if (state?.ok && resetOnSuccess) {
+      formRef.current?.reset();
+    }
   }, [state, resetOnSuccess]);
+
   return (
     <form
-      ref={ref}
+      ref={formRef}
       action={formAction}
-      className={cn("space-y-3", className)}
-      onSubmit={(e) => {
-        if (confirm && !window.confirm(confirm)) e.preventDefault();
+      aria-busy={pending}
+      className={cn(
+        "min-w-0 space-y-3.5",
+        className,
+      )}
+      onSubmit={(event) => {
+        // Prevent another submission while processing.
+        if (pending) {
+          event.preventDefault();
+          return;
+        }
+
+        // Confirm sensitive or destructive actions.
+        if (confirm && !window.confirm(confirm)) {
+          event.preventDefault();
+        }
       }}
     >
       {children}
-      <FormMessage state={state} />
+
+      {/* Inline server response */}
+      {state ? (
+        <div className="min-w-0 animate-soft-fade">
+          <FormMessage state={state} />
+        </div>
+      ) : null}
     </form>
   );
 }

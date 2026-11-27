@@ -43,25 +43,25 @@ export const dynamic = "force-dynamic";
 function ClearanceRow({ companyId, field, label, conf, extra }: { companyId: string; field: ClearanceField; label: string; conf?: Confirmation & { notApplicable?: boolean }; extra?: React.ReactNode }) {
   const on = !!conf?.value;
   return (
-    <li className="grid gap-2 border-b border-line py-3 sm:grid-cols-[1fr_auto] sm:items-start">
+    <li className="grid min-w-0 gap-3 border-b border-line py-4 first:pt-0 last:border-b-0">
       <div>
-        <p className="font-semibold">
+        <p className="flex flex-wrap items-center gap-2 font-semibold leading-snug">
           {label} {on ? <Badge tone="ok">Yes</Badge> : conf?.notApplicable ? <Badge tone="neutral">Not applicable</Badge> : <Badge>No</Badge>}
         </p>
         {conf?.at ? (
-          <p className="text-xs text-steel">
+          <p className="break-words text-xs leading-relaxed text-steel">
             {formatIST(conf.at)} by {conf.byName}
             {conf.note ? ` · ${conf.note}` : ""}
           </p>
         ) : null}
       </div>
-      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} className="flex flex-wrap items-end gap-2 space-y-0">
+      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} className="flex min-w-0 flex-wrap items-center gap-2 space-y-0">
         <label className="sr-only" htmlFor={`${field}-note`}>
           Note
         </label>
-        <Input id={`${field}-note`} name="note" placeholder="Note (e.g. receipt ref.)" className="h-8 w-48" />
+        <Input id={`${field}-note`} name="note" placeholder="Note (e.g. receipt ref.)" className="h-10 min-w-0 flex-1 basis-48" />
         {extra}
-        <SubmitButton size="sm" variant={on ? "outline" : "dark"}>
+        <SubmitButton size="sm" variant={on ? "outline" : "dark"} className="min-h-10 px-3">
           {on ? "Withdraw" : "Confirm"}
         </SubmitButton>
       </ActionForm>
@@ -86,7 +86,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
     listUnlocks(actor, companyId),
     getConfig(actor.eventId),
     Membership.findOne({ eventId: oid(actor.eventId), companyId: oid(companyId) }).lean(),
-    AuditEvent.find({ companyId: oid(companyId) }).sort({ createdAt: -1 }).limit(25).lean(),
+    AuditEvent.find({ eventId: oid(actor.eventId), companyId: oid(companyId) }).select("_id createdAt actorEmail action").sort({ createdAt: -1 }).limit(25).lean(),
   ]);
   const row = rows[0];
   const { company, stall, clearance, account } = bundle;
@@ -94,12 +94,14 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
   const isSuper = actor.role === "super_admin";
   const userId = membership?.userId.toString();
   const shell = stall ? shellFacilities(stall.areaSqm, config.shellBands, stall.shellAllocation) : null;
-  const activeUnlocks = unlocks.filter((u) => !u.revokedAt && u.expiresAt > new Date());
+  const now = new Date();
+  const activeUnlocks = unlocks.filter((u) => !u.revokedAt && u.expiresAt > now);
+  const passList = [passes.entry, ...passes.removals, passes.exit].filter((p): p is NonNullable<typeof p> => !!p);
 
   return (
-    <>
+    <div className="min-w-0">
       <PageHeader
-        eyebrow={<Link href="/admin/exhibitors" className="underline">Exhibitors</Link>}
+        eyebrow={<Link href="/admin/exhibitors" className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current">Exhibitors</Link>}
         title={company.displayName || company.legalName}
         description={
           <span>
@@ -122,7 +124,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           {bundle.duplicateStallCompanies.map((d, i) => (
             <span key={d.id}>
               {i ? ", " : ""}
-              <Link className="underline" href={`/admin/exhibitors/${d.id}`}>
+              <Link className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/admin/exhibitors/${d.id}`}>
                 {d.name}
               </Link>
             </span>
@@ -132,8 +134,8 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
 
       <Card>
         <CardHeader title="Forms" description={row ? `${row.progress}% complete · ${row.doneCount}/${row.applicableCount} forms` : ""} />
-        <CardBody className="p-0">
-          <Table>
+        <CardBody className="p-0 sm:p-0">
+          <Table className="min-w-[540px]">
             <thead>
               <tr>
                 <Th>Form</Th>
@@ -147,9 +149,9 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
               {row?.modules.map((m) => {
                 const u = activeUnlocks.find((x) => x.module === m.module);
                 return (
-                  <tr key={m.module}>
+                  <tr key={m.module} className="transition-colors duration-150 hover:bg-mist/40 [&:last-child>td]:border-b-0">
                     <Td>
-                      <Link href={`/admin/exhibitors/${companyId}/${MODULE_PATHS[m.module]}`} className="font-semibold underline">
+                      <Link href={`/admin/exhibitors/${companyId}/${MODULE_PATHS[m.module]}`} className="break-words font-semibold underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current">
                         {MODULE_LABELS[m.module]}
                       </Link>
                     </Td>
@@ -157,7 +159,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
                       <StatusBadge status={m.status} applicability={m.applicability} overdue={m.overdue} awaitingApproval={m.awaitingApproval} />
                     </Td>
                     <Td className="tabular">{m.revision || "—"}</Td>
-                    <Td>{m.flags ? <Badge tone="warn">{m.flags}</Badge> : "—"}</Td>
+                    <Td>{m.flags ? <Badge tone="warn" className="max-w-[200px] whitespace-normal break-words leading-relaxed">{m.flags}</Badge> : "—"}</Td>
                     <Td className="text-xs">
                       {u ? (
                         <ActionForm action={revokeUnlockAction.bind(null, companyId, u._id.toString())} className="space-y-1">
@@ -178,10 +180,10 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </CardBody>
       </Card>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-2">
+      <div className="mt-5 grid min-w-0 items-start gap-5 sm:mt-6 sm:gap-6 xl:grid-cols-2">
         <Card>
           <CardHeader title="Stall" description="Admin corrections confirm the stall and flag dependent forms." />
-          <CardBody className="space-y-4">
+          <CardBody className="min-w-0 space-y-5">
             <StallForm
               companyId={companyId}
               version={stall?.version}
@@ -189,18 +191,18 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
             />
             {stall ? (
               <ActionForm action={stallAdminFieldsAction.bind(null, companyId)} className="border-t border-line pt-4">
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
                   <Field label="Badge Entitlement Override" htmlFor="badgeOverride" hint={`Default ceil(area × 2 / 9) = ${defaultBadgeCap(stall.areaSqm)}. Current: ${badgeCap(stall.areaSqm, stall.badgeOverride)}. Leave empty for default.`}>
                     <Input id="badgeOverride" name="badgeOverride" inputMode="numeric" defaultValue={stall.badgeOverride ?? ""} />
                   </Field>
                   <Checkbox id="confirmed" name="confirmed" defaultChecked={stall.confirmed} label="Stall Confirmed (Locked for Exhibitor)" className="self-end" />
                 </div>
                 {stall.scheme === "indoor_shell" ? (
-                  <fieldset className="border border-line p-3">
-                    <legend className="px-1 text-xs font-bold uppercase">
-                      Shell allocation override {shell?.status === "unmatched" ? <Badge tone="warn">Required – size has no standard band</Badge> : null}
+                  <fieldset className="min-w-0 rounded-[3px] border border-line p-3 sm:p-4">
+                    <legend className="max-w-full px-1 text-xs font-bold uppercase leading-relaxed">
+                      Shell allocation override {shell?.status === "unmatched" ? <Badge tone="warn" className="whitespace-normal leading-relaxed">Required – size has no standard band</Badge> : null}
                     </legend>
-                    <div className="grid grid-cols-5 gap-2">
+                    <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3">
                       {(["table", "chair", "spotlight", "dustbin", "socket"] as const).map((k) => (
                         <Field key={k} label={k} htmlFor={`alloc_${k}`}>
                           <Input id={`alloc_${k}`} name={`alloc_${k}`} inputMode="numeric" defaultValue={stall.shellAllocation?.[k] ?? ""} />
@@ -221,7 +223,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
 
         <Card>
           <CardHeader title="Account" />
-          <CardBody className="space-y-4 text-sm">
+          <CardBody className="min-w-0 space-y-5 text-sm">
             <KeyValue
               items={[
                 ["Login", account?.email ?? "—"],
@@ -232,30 +234,30 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
               ]}
             />
             {userId ? (
-              <div className="flex flex-wrap gap-2">
+              <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-2">
                 <ActionForm action={resendInviteAction.bind(null, userId)}>
-                  <SubmitButton size="sm" variant="outline">
-                    Resend Invitation
+                  <SubmitButton size="sm" variant="outline" className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-snug">
+                    Resend Invite
                   </SubmitButton>
                 </ActionForm>
                 <ActionForm action={revokeInviteAction.bind(null, userId)}>
-                  <SubmitButton size="sm" variant="outline">
-                    Revoke Invitation
+                  <SubmitButton size="sm" variant="outline" className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-snug">
+                    Revoke Invite
                   </SubmitButton>
                 </ActionForm>
                 <ActionForm action={tempPasswordAction.bind(null, userId)} confirm="Set a temporary password? The exhibitor must change it at first sign-in and existing sessions end.">
-                  <SubmitButton size="sm" variant="outline">
-                    Set Temporary Password
+                  <SubmitButton size="sm" variant="outline" className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-snug">
+                    Set Temp Password
                   </SubmitButton>
                 </ActionForm>
                 <ActionForm action={revokeSessionsAction.bind(null, userId)}>
-                  <SubmitButton size="sm" variant="outline">
-                    Sign Out Everywhere
+                  <SubmitButton size="sm" variant="outline" className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-snug">
+                    End Sessions
                   </SubmitButton>
                 </ActionForm>
                 {isSuper ? (
                   <ActionForm action={setUserActiveAction.bind(null, userId, account?.status === "deactivated")} confirm={account?.status === "deactivated" ? "Reactivate this account?" : "Deactivate this account? All sessions end immediately."}>
-                    <SubmitButton size="sm" variant={account?.status === "deactivated" ? "dark" : "danger"}>
+                    <SubmitButton size="sm" variant={account?.status === "deactivated" ? "dark" : "danger"} className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-xs leading-snug">
                       {account?.status === "deactivated" ? "Reactivate" : "Deactivate"}
                     </SubmitButton>
                   </ActionForm>
@@ -266,7 +268,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </Card>
       </div>
 
-      <Card className="mt-6">
+      <Card className="mt-5 sm:mt-6">
         <CardHeader title="Company Profile" description="Admin corrections notify the exhibitor." />
         <CardBody>
           <ProfileForm initial={toProfileInput(company)} version={company.version} companyId={companyId} />
@@ -277,7 +279,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </CardBody>
       </Card>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-2">
+      <div className="mt-5 grid min-w-0 items-start gap-5 sm:mt-6 sm:gap-6 xl:grid-cols-2">
         <Card>
           <CardHeader title="Clearances" description="Recorded by the organizers after verification." />
           <CardBody>
@@ -296,11 +298,11 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
             </ul>
             <div className="mt-3 flex flex-wrap gap-2 text-sm">
               {clearance?.bonafideReleased?.value ? (
-                <a className="underline" href={`/api/documents/bonafide?companyId=${companyId}`}>
+                <a className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/api/documents/bonafide?companyId=${companyId}`}>
                   Bonafide Exhibitor Certificate
                 </a>
               ) : null}
-              <a className="underline" href={`/api/documents/possession?companyId=${companyId}`}>
+              <a className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/api/documents/possession?companyId=${companyId}`}>
                 Stall Possession Authorization
               </a>
             </div>
@@ -308,9 +310,9 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </Card>
         <Card>
           <CardHeader title="Passes" />
-          <CardBody className="p-0">
-            {[passes.entry, ...passes.removals, passes.exit].filter(Boolean).length ? (
-              <Table>
+          <CardBody className="p-0 sm:p-0">
+            {passList.length ? (
+              <Table className="min-w-[540px]">
                 <thead>
                   <tr>
                     <Th>Pass</Th>
@@ -320,10 +322,10 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
                   </tr>
                 </thead>
                 <tbody>
-                  {[passes.entry, ...passes.removals, passes.exit].filter((p): p is NonNullable<typeof p> => !!p).map((p) => (
-                    <tr key={p._id.toString()}>
+                  {passList.map((p) => (
+                    <tr key={p._id.toString()} className="transition-colors duration-150 hover:bg-mist/40 [&:last-child>td]:border-b-0">
                       <Td>
-                        <Link className="font-semibold underline" href={`/admin/passes/${p._id}`}>
+                        <Link className="break-words font-semibold underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/admin/passes/${p._id}`}>
                           {p.passNumber}
                         </Link>
                       </Td>
@@ -344,14 +346,14 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
       </div>
 
       {isSuper ? (
-        <Card className="mt-6 border-bad/40">
+        <Card className="mt-5 border-bad/40 sm:mt-6">
           <CardHeader title="Danger Zone" description="Super admin only. Every action is audited." />
-          <CardBody className="grid gap-6 md:grid-cols-2">
+          <CardBody className="grid min-w-0 gap-5 md:grid-cols-2">
             <ActionForm action={cancelCompanyAction.bind(null, companyId, company.status !== "cancelled")} confirm={company.status === "cancelled" ? "Reinstate participation?" : "Cancel Participation? The exhibitor will lose access immediately; data is kept."}>
               <Field label={company.status === "cancelled" ? "Reinstate participation" : "Cancel Participation (reason)"} htmlFor="cancel-reason">
                 <Input id="cancel-reason" name="reason" />
               </Field>
-              <SubmitButton size="sm" variant={company.status === "cancelled" ? "dark" : "danger"}>
+              <SubmitButton size="sm" variant={company.status === "cancelled" ? "dark" : "danger"} className="h-auto min-h-10 whitespace-normal px-3 py-2 leading-snug">
                 {company.status === "cancelled" ? "Reinstate" : "Cancel Participation"}
               </SubmitButton>
             </ActionForm>
@@ -359,7 +361,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
               <Field label={`Delete all data – type ${company.accountEmail}`} htmlFor="del-confirm">
                 <Input id="del-confirm" name="confirmation" autoComplete="off" />
               </Field>
-              <SubmitButton size="sm" variant="danger">
+              <SubmitButton size="sm" variant="danger" className="h-auto min-h-10 whitespace-normal px-3 py-2 leading-snug">
                 Delete Permanently
               </SubmitButton>
             </ActionForm>
@@ -367,10 +369,10 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </Card>
       ) : null}
 
-      <Card className="mt-6">
+      <Card className="mt-5 sm:mt-6">
         <CardHeader title="Recent Activity" />
-        <CardBody className="p-0">
-          <Table>
+        <CardBody className="p-0 sm:p-0">
+          <Table className="min-w-[540px]">
             <thead>
               <tr>
                 <Th>When</Th>
@@ -380,7 +382,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
             </thead>
             <tbody>
               {audit.map((a) => (
-                <tr key={a._id.toString()}>
+                <tr key={a._id.toString()} className="transition-colors duration-150 hover:bg-mist/40 [&:last-child>td]:border-b-0">
                   <Td className="whitespace-nowrap">{formatIST(a.createdAt)}</Td>
                   <Td>{a.actorEmail || "system"}</Td>
                   <Td>{a.action}</Td>
@@ -390,6 +392,6 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           </Table>
         </CardBody>
       </Card>
-    </>
+    </div>
   );
 }

@@ -1,20 +1,245 @@
+
 "use client";
 
-import * as React from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
 import { useRouter } from "next/navigation";
-import { useFieldArray, useForm, useWatch } from "react-hook-form";
-import { Plus, Trash } from "lucide-react";
-import { Alert, Button, Field, Input, Table, Td, Textarea, Th } from "@/components/ui";
-import { savePassDraftAction, submitPassAction } from "@/app/actions/portal";
-import { reconcilePassItems, type PassItem } from "@/lib/calc";
+
+import {
+  useFieldArray,
+  useForm,
+  useWatch,
+  type Control,
+} from "react-hook-form";
+
+import {
+  Plus,
+  Trash2,
+  Package,
+  Truck,
+  ClipboardList,
+  Cloud,
+  CloudUpload,
+  CheckCircle2,
+  LoaderCircle,
+  AlertCircle,
+  Save,
+  Send,
+} from "lucide-react";
+
+import {
+  Alert,
+  Badge,
+  Button,
+  Field,
+  Input,
+  Table,
+  Td,
+  Textarea,
+  Th,
+} from "@/components/ui";
+
+import {
+  savePassDraftAction,
+  submitPassAction,
+} from "@/app/actions/portal";
+
+import {
+  reconcilePassItems,
+  type PassItem,
+} from "@/lib/calc";
+
 import type { PassDraft } from "@/lib/schemas";
+
 import { getPath } from "@/components/modules/module-frame";
+import { cn } from "@/lib/utils";
 
-const EMPTY = { description: "", qty: "", unit: "pcs", serial: "", remarks: "" };
+const EMPTY = {
+  description: "",
+  qty: "",
+  unit: "pcs",
+  serial: "",
+  remarks: "",
+};
 
-function toItems(d: PassDraft["items"]): PassItem[] {
-  return d.filter((i) => i.description.trim()).map((i) => ({ description: i.description, qty: Number(i.qty) || 0, unit: i.unit, serial: i.serial || null }));
+const AUTOSAVE_DELAY = 1200;
+
+type PassType =
+  | "material_entry"
+  | "temporary_removal"
+  | "exit";
+
+type SaveStatus =
+  | "idle"
+  | "dirty"
+  | "saving"
+  | "saved"
+  | "error";
+
+type Message = {
+  tone: "ok" | "bad" | "warn";
+  text: string;
+  list?: string[];
+};
+
+interface PassEditorProps {
+  passId: string;
+  type: PassType;
+  initial: PassDraft;
+  docVersion: number;
+  version: number;
+  readOnly?: boolean;
+  entryItems?: PassDraft["items"];
 }
+
+function toItems(
+  items: PassDraft["items"],
+): PassItem[] {
+  return items
+    .filter((item) => item.description.trim())
+    .map((item) => ({
+      description: item.description,
+      qty: Number(item.qty) || 0,
+      unit: item.unit,
+      serial: item.serial || null,
+    }));
+}
+
+function savedTime() {
+  return new Date()
+    .toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      minute: "2-digit",
+    })
+    .toUpperCase();
+}
+
+// ==============================================
+// ISOLATED EXIT PASS RECONCILIATION
+// ==============================================
+
+function ExitWarnings({
+  control,
+  entryItems,
+}: {
+  control: Control<PassDraft>;
+  entryItems: PassDraft["items"];
+}) {
+  const items = useWatch({
+    control,
+    name: "items",
+  }) ?? [];
+
+  const warnings = reconcilePassItems(
+    toItems(entryItems),
+    toItems(items),
+  );
+
+  if (!warnings.length) return null;
+
+  return (
+    <Alert
+      tone="warn"
+      title="Differences from Material Entry Pass"
+    >
+      <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-relaxed sm:text-sm">
+        {warnings.map((warning, index) => (
+          <li key={index} className="break-words">
+            {warning.kind === "missing_on_exit"
+              ? `"${warning.description}" (${warning.entryQty}) is missing`
+              : warning.kind === "quantity_differs"
+                ? `"${warning.description}": entry ${warning.entryQty}, exit ${warning.exitQty}`
+                : `"${warning.description}" (${warning.exitQty}) was not on the entry pass`}
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-3 text-xs font-medium leading-relaxed">
+        The organizers will review these differences.
+      </p>
+    </Alert>
+  );
+}
+
+// ==============================================
+// AUTOSAVE STATUS
+// ==============================================
+
+function DraftStatus({
+  status,
+  saved,
+}: {
+  status: SaveStatus;
+  saved: string | null;
+}) {
+  const Icon =
+    status === "saving"
+      ? LoaderCircle
+      : status === "saved"
+        ? CheckCircle2
+        : status === "error"
+          ? AlertCircle
+          : status === "dirty"
+            ? CloudUpload
+            : Cloud;
+
+  const label =
+    status === "saving"
+      ? "Saving draft…"
+      : status === "saved"
+        ? `Draft saved${saved ? ` at ${saved}` : ""}`
+        : status === "error"
+          ? "Draft not saved"
+          : status === "dirty"
+            ? "Unsaved changes"
+            : "Autosave enabled";
+
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex min-w-0 items-center gap-2",
+        "text-xs font-medium leading-relaxed",
+        status === "saved"
+          ? "text-ok"
+          : status === "error"
+            ? "text-bad"
+            : "text-steel",
+      )}
+    >
+      <Icon
+        className={cn(
+          "size-4 shrink-0",
+          status === "saving" &&
+            "motion-safe:animate-spin",
+        )}
+        aria-hidden="true"
+      />
+
+      <span>{label}</span>
+    </div>
+  );
+}
+
+// ==============================================
+// SHARED FIELD STYLING
+// ==============================================
+
+const itemInputClass =
+  "h-10 min-w-0 bg-white px-2.5 text-base sm:h-9 sm:text-sm";
+
+const sectionTitleClass =
+  "flex items-center gap-2 text-sm font-semibold leading-snug text-ink";
+
+// ==============================================
+// PASS EDITOR
+// ==============================================
 
 export function PassEditor({
   passId,
@@ -22,184 +247,784 @@ export function PassEditor({
   initial,
   docVersion,
   version,
-  readOnly,
+  readOnly = false,
   entryItems,
-}: {
-  passId: string;
-  type: "material_entry" | "temporary_removal" | "exit";
-  initial: PassDraft;
-  docVersion: number;
-  version: number;
-  readOnly?: boolean;
-  entryItems?: PassDraft["items"];
-}) {
+}: PassEditorProps) {
   const router = useRouter();
-  const form = useForm<PassDraft>({ defaultValues: { ...initial, items: initial.items.length ? initial.items : [EMPTY] } });
-  const { fields, append, remove } = useFieldArray({ control: form.control, name: "items" });
-  const docRef = React.useRef(docVersion);
-  const [msg, setMsg] = React.useState<{ tone: "ok" | "bad" | "warn"; text: string; list?: string[] } | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [saved, setSaved] = React.useState<string | null>(null);
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const items = (useWatch({ control: form.control, name: "items" }) ?? []) as PassDraft["items"];
-  const warnings = type === "exit" && entryItems ? reconcilePassItems(toItems(entryItems), toItems(items)) : [];
-  const err = (p: string) => (getPath(form.formState.errors, p) as { message?: string } | undefined)?.message;
 
-  const save = React.useCallback(async () => {
-    const res = await savePassDraftAction(passId, form.getValues(), docRef.current);
-    if (res.ok) {
-      docRef.current = res.data.docVersion;
-      setSaved(new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" }).toUpperCase());
-      return true;
+  const form = useForm<PassDraft>({
+    defaultValues: {
+      ...initial,
+      items: initial.items.length
+        ? initial.items
+        : readOnly
+          ? []
+          : [{ ...EMPTY }],
+    },
+  });
+
+  const {
+    control,
+    register,
+    subscribe,
+    getValues,
+    setError,
+    clearErrors,
+  } = form;
+
+  const {
+    fields,
+    append,
+    remove,
+  } = useFieldArray({
+    control,
+    name: "items",
+  });
+
+  const docRef = useRef(docVersion);
+
+  const timer = useRef<
+    ReturnType<typeof setTimeout> | null
+  >(null);
+
+  const inFlight = useRef<Promise<boolean> | null>(
+    null,
+  );
+
+  const revision = useRef(0);
+  const savedRevision = useRef(-1);
+
+  const submitting = useRef(false);
+  const completed = useRef(false);
+  const conflict = useRef(false);
+  const mounted = useRef(false);
+
+  const [msg, setMsg] =
+    useState<Message | null>(null);
+
+  const [saveError, setSaveError] =
+    useState<Message | null>(null);
+
+  const [busy, setBusy] = useState(false);
+
+  const [submitted, setSubmitted] =
+    useState(false);
+
+  const [status, setStatus] =
+    useState<SaveStatus>("idle");
+
+  const [saved, setSaved] =
+    useState<string | null>(null);
+
+  const locked = readOnly || busy || submitted;
+
+  const err = (path: string) =>
+    (
+      getPath(form.formState.errors, path) as
+        | { message?: string }
+        | undefined
+    )?.message;
+
+  const cancelTimer = useCallback(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
     }
-    setMsg({ tone: res.code === "conflict" ? "warn" : "bad", text: res.code === "conflict" ? "This pass was changed in another window. Reload the page." : res.error });
-    return false;
-  }, [form, passId]);
+  }, []);
 
-  React.useEffect(() => {
-    if (readOnly) return;
-    const unsubscribe = form.subscribe({
-      formState: { values: true },
+  // ============================================
+  // SERIALIZED DRAFT SAVE
+  // ============================================
+
+  const save = useCallback(
+    async (force = false): Promise<boolean> => {
+      // Wait for any existing save request.
+      while (inFlight.current) {
+        const ok = await inFlight.current;
+
+        if (!ok) return false;
+      }
+
+      if (
+        !mounted.current ||
+        readOnly ||
+        conflict.current ||
+        completed.current
+      ) {
+        return false;
+      }
+
+      // Skip repeated saves of unchanged data.
+      if (
+        !force &&
+        savedRevision.current === revision.current
+      ) {
+        return true;
+      }
+
+      const currentRevision = revision.current;
+
+      const request = (async () => {
+        setStatus("saving");
+
+        try {
+          const values = structuredClone(getValues());
+
+          const result = await savePassDraftAction(
+            passId,
+            values,
+            docRef.current,
+          );
+
+          if (!result.ok) {
+            const isConflict =
+              result.code === "conflict";
+
+            if (isConflict) {
+              conflict.current = true;
+            }
+
+            setStatus("error");
+
+            setSaveError({
+              tone: isConflict ? "warn" : "bad",
+              text: isConflict
+                ? "This pass was changed in another window. Copy any unsaved changes before reloading the page."
+                : result.error,
+            });
+
+            return false;
+          }
+
+          // Always use the latest server document version.
+          docRef.current = result.data.docVersion;
+          savedRevision.current = currentRevision;
+
+          setSaved(savedTime());
+          setSaveError(null);
+
+          setStatus(
+            revision.current === currentRevision
+              ? "saved"
+              : "dirty",
+          );
+
+          return true;
+        } catch {
+          setStatus("error");
+
+          setSaveError({
+            tone: "bad",
+            text: "Unable to save the draft. Check your connection and try saving again.",
+          });
+
+          return false;
+        }
+      })();
+
+      const tracked = request.finally(() => {
+        inFlight.current = null;
+      });
+
+      inFlight.current = tracked;
+
+      return tracked;
+    },
+    [getValues, passId, readOnly],
+  );
+
+  // ============================================
+  // DEBOUNCED AUTOSAVE
+  // ============================================
+
+  useEffect(() => {
+    mounted.current = true;
+
+    if (readOnly) {
+      return () => {
+        mounted.current = false;
+        cancelTimer();
+      };
+    }
+
+    const unsubscribe = subscribe({
+      formState: {
+        values: true,
+      },
+
       callback: () => {
-        setSaved(null);
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => void save(), 1200);
+        if (
+          submitting.current ||
+          completed.current
+        ) {
+          return;
+        }
+
+        revision.current += 1;
+
+        if (conflict.current) return;
+
+        setStatus("dirty");
+        cancelTimer();
+
+        timer.current = setTimeout(() => {
+          timer.current = null;
+
+          if (!submitting.current) {
+            void save();
+          }
+        }, AUTOSAVE_DELAY);
       },
     });
-    return () => {
-      unsubscribe();
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [form, readOnly, save]);
 
-  async function submit() {
-    setBusy(true);
-    setMsg(null);
-    if (timer.current) clearTimeout(timer.current);
-    if (!(await save())) {
-      setBusy(false);
+    return () => {
+      mounted.current = false;
+      unsubscribe();
+      cancelTimer();
+    };
+  }, [
+    subscribe,
+    readOnly,
+    save,
+    cancelTimer,
+  ]);
+
+  // ============================================
+  // MANUAL DRAFT SAVE
+  // ============================================
+
+  async function saveDraft() {
+    if (
+      locked ||
+      submitting.current ||
+      conflict.current
+    ) {
       return;
     }
-    const res = await submitPassAction(passId, docRef.current);
-    setBusy(false);
-    if (res.ok) {
-      setMsg({ tone: "ok", text: res.message ?? "Submitted." });
-      router.refresh();
-    } else {
-      form.clearErrors();
-      for (const f of res.fieldErrors ?? []) form.setError(f.path as never, { message: f.message });
-      setMsg({ tone: "bad", text: res.error, list: res.fieldErrors?.map((f) => f.message) });
+
+    cancelTimer();
+    await save();
+  }
+
+  // ============================================
+  // SUBMIT FOR APPROVAL
+  // ============================================
+
+  async function submit() {
+    if (
+      readOnly ||
+      submitting.current ||
+      completed.current ||
+      conflict.current
+    ) {
+      return;
+    }
+
+    submitting.current = true;
+
+    setBusy(true);
+    setMsg(null);
+
+    cancelTimer();
+
+    try {
+      // Wait for pending autosave and persist latest values.
+      const didSave = await save();
+
+      if (!didSave) return;
+
+      const result = await submitPassAction(
+        passId,
+        docRef.current,
+      );
+
+      if (result.ok) {
+        completed.current = true;
+
+        setSubmitted(true);
+
+        setMsg({
+          tone: "ok",
+          text: result.message ?? "Submitted for approval.",
+        });
+
+        router.refresh();
+      } else {
+        clearErrors();
+
+        for (const field of result.fieldErrors ?? []) {
+          setError(field.path as never, {
+            message: field.message,
+          });
+        }
+
+        setMsg({
+          tone: "bad",
+          text: result.error,
+          list: result.fieldErrors?.map(
+            (field) => field.message,
+          ),
+        });
+      }
+    } catch {
+      setMsg({
+        tone: "bad",
+        text: "The request could not be completed. Check your connection and current pass status before trying again.",
+      });
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   }
 
   return (
     <form
-      onSubmit={(e) => {
-        e.preventDefault();
+      noValidate
+      aria-busy={busy}
+      className="min-w-0 space-y-5 sm:space-y-6"
+      onSubmit={(event) => {
+        event.preventDefault();
         void submit();
       }}
-      className="space-y-6"
-      noValidate
     >
-      <fieldset disabled={readOnly || busy} className="space-y-6">
+      <fieldset
+        disabled={locked}
+        className="min-w-0 space-y-5 sm:space-y-6"
+      >
+        {/* Removal reason */}
         {type === "temporary_removal" ? (
-          <Field label="Reason for Removal" htmlFor="reason" required error={err("reason")}>
-            <Textarea id="reason" rows={2} {...form.register("reason")} />
-          </Field>
+          <section className="space-y-3 rounded-[3px] border border-line bg-white p-4">
+            <h3 className={sectionTitleClass}>
+              <ClipboardList
+                className="size-4 shrink-0 text-steel"
+                aria-hidden="true"
+              />
+
+              Removal Details
+            </h3>
+
+            <Field
+              label="Reason for Removal"
+              htmlFor="reason"
+              required
+              error={err("reason")}
+            >
+              <Textarea
+                id="reason"
+                rows={3}
+                placeholder="Explain why these materials are being removed"
+                aria-invalid={!!err("reason")}
+                {...register("reason")}
+              />
+            </Field>
+          </section>
         ) : null}
-        <div>
-          <p className="mb-2 text-sm font-bold uppercase tracking-wide text-ink-2">Items {err("items") ? <span className="text-bad">– {err("items")}</span> : null}</p>
-          <Table>
-            <thead>
-              <tr>
-                <Th className="w-10">#</Th>
-                <Th>Description</Th>
-                <Th className="w-24">Qty</Th>
-                <Th className="w-28">Unit</Th>
-                <Th>Serial Number</Th>
-                <Th>Remarks</Th>
-                <Th className="w-12">
-                  <span className="sr-only">Remove</span>
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {fields.map((f, i) => (
-                <tr key={f.id}>
-                  <Td className="tabular text-steel">{i + 1}</Td>
-                  <Td>
-                    <Input aria-label={`Item ${i + 1} description`} aria-invalid={!!err(`items.${i}.description`)} {...form.register(`items.${i}.description` as const)} />
-                  </Td>
-                  <Td>
-                    <Input aria-label={`Item ${i + 1} quantity`} inputMode="decimal" aria-invalid={!!err(`items.${i}.qty`)} {...form.register(`items.${i}.qty` as const)} />
-                  </Td>
-                  <Td>
-                    <Input aria-label={`Item ${i + 1} unit`} aria-invalid={!!err(`items.${i}.unit`)} {...form.register(`items.${i}.unit` as const)} />
-                  </Td>
-                  <Td>
-                    <Input aria-label={`Item ${i + 1} serial number`} {...form.register(`items.${i}.serial` as const)} />
-                  </Td>
-                  <Td>
-                    <Input aria-label={`Item ${i + 1} remarks`} {...form.register(`items.${i}.remarks` as const)} />
-                  </Td>
-                  <Td>
-                    <Button variant="ghost" size="icon" onClick={() => remove(i)} aria-label={`Remove item ${i + 1}`}>
-                      <Trash aria-hidden />
-                    </Button>
-                  </Td>
+
+        {/* ======================================
+            MATERIAL ITEMS
+            ====================================== */}
+
+        <section className="min-w-0 overflow-hidden rounded-[3px] border border-line bg-white">
+
+          {/* Section header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3.5">
+            <div className="min-w-0">
+              <h3 className={sectionTitleClass}>
+                <Package
+                  className="size-4 shrink-0 text-steel"
+                  aria-hidden="true"
+                />
+
+                Material Items
+
+                <Badge tone="neutral">
+                  {fields.length}
+                </Badge>
+              </h3>
+
+              <p className="mt-1 text-xs leading-relaxed text-steel">
+                List all materials covered by this pass.
+              </p>
+            </div>
+
+            {!locked ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  append({ ...EMPTY })
+                }
+                className="gap-1.5"
+              >
+                <Plus
+                  className="size-4"
+                  aria-hidden="true"
+                />
+
+                Add Item
+              </Button>
+            ) : null}
+          </div>
+
+          {/* Item validation */}
+          {err("items") ? (
+            <div className="border-b border-bad/15 bg-bad-soft px-4 py-2.5 text-xs font-medium text-bad">
+              {err("items")}
+            </div>
+          ) : null}
+
+          {/* Responsive material table */}
+          {fields.length ? (
+            <Table
+              aria-label="Material items"
+              className="min-w-[860px]"
+            >
+              <thead>
+                <tr>
+                  <Th className="w-10 text-center">
+                    #
+                  </Th>
+
+                  <Th className="min-w-[200px]">
+                    Description
+                  </Th>
+
+                  <Th className="w-24">
+                    Qty
+                  </Th>
+
+                  <Th className="w-24">
+                    Unit
+                  </Th>
+
+                  <Th className="min-w-[140px]">
+                    Serial Number
+                  </Th>
+
+                  <Th className="min-w-[160px]">
+                    Remarks
+                  </Th>
+
+                  {!locked ? (
+                    <Th className="w-14 text-center">
+                      <span className="sr-only">
+                        Remove Item
+                      </span>
+                    </Th>
+                  ) : null}
                 </tr>
-              ))}
-            </tbody>
-          </Table>
-          <Button className="mt-2" variant="outline" size="sm" onClick={() => append({ ...EMPTY })}>
-            <Plus aria-hidden /> Add Item
-          </Button>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Vehicle Number" htmlFor="veh">
-            <Input id="veh" className="uppercase" {...form.register("vehicleNumber")} />
-          </Field>
-          <Field label="Driver Name" htmlFor="drv">
-            <Input id="drv" {...form.register("driverName")} />
-          </Field>
-          <Field label="Driver Mobile" htmlFor="drvp" error={err("driverPhone")}>
-            <Input id="drvp" type="tel" {...form.register("driverPhone")} />
-          </Field>
-        </div>
+              </thead>
+
+              <tbody>
+                {fields.map((field, index) => (
+                  <tr
+                    key={field.id}
+                    className="transition-colors duration-150 hover:bg-mist/30 [&:last-child>td]:border-b-0"
+                  >
+                    <Td className="tabular text-center align-middle text-xs text-steel">
+                      {index + 1}
+                    </Td>
+
+                    <Td className="align-middle">
+                      <Input
+                        aria-label={`Item ${index + 1} description`}
+                        aria-invalid={
+                          !!err(
+                            `items.${index}.description`,
+                          )
+                        }
+                        placeholder="Item description"
+                        className={itemInputClass}
+                        {...register(
+                          `items.${index}.description` as const,
+                        )}
+                      />
+                    </Td>
+
+                    <Td className="align-middle">
+                      <Input
+                        aria-label={`Item ${index + 1} quantity`}
+                        aria-invalid={
+                          !!err(`items.${index}.qty`)
+                        }
+                        inputMode="decimal"
+                        placeholder="0"
+                        className={cn(
+                          itemInputClass,
+                          "tabular",
+                        )}
+                        {...register(
+                          `items.${index}.qty` as const,
+                        )}
+                      />
+                    </Td>
+
+                    <Td className="align-middle">
+                      <Input
+                        aria-label={`Item ${index + 1} unit`}
+                        aria-invalid={
+                          !!err(`items.${index}.unit`)
+                        }
+                        placeholder="pcs"
+                        className={itemInputClass}
+                        {...register(
+                          `items.${index}.unit` as const,
+                        )}
+                      />
+                    </Td>
+
+                    <Td className="align-middle">
+                      <Input
+                        aria-label={`Item ${index + 1} serial number`}
+                        placeholder="Optional"
+                        className={itemInputClass}
+                        {...register(
+                          `items.${index}.serial` as const,
+                        )}
+                      />
+                    </Td>
+
+                    <Td className="align-middle">
+                      <Input
+                        aria-label={`Item ${index + 1} remarks`}
+                        placeholder="Optional"
+                        className={itemInputClass}
+                        {...register(
+                          `items.${index}.remarks` as const,
+                        )}
+                      />
+                    </Td>
+
+                    {!locked ? (
+                      <Td className="text-center align-middle">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove item ${index + 1}`}
+                          onClick={() =>
+                            remove(index)
+                          }
+                          className="size-9 text-steel hover:bg-bad-soft hover:text-bad"
+                        >
+                          <Trash2
+                            className="size-4"
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      </Td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            <div className="px-4 py-7 text-center">
+              <Package
+                className="mx-auto mb-2 size-6 text-steel"
+                aria-hidden="true"
+              />
+
+              <p className="text-sm font-medium">
+                No material items
+              </p>
+
+              {!locked ? (
+                <p className="mt-1 text-xs text-steel">
+                  Select Add Item to enter materials.
+                </p>
+              ) : null}
+            </div>
+          )}
+
+          {!locked && fields.length ? (
+            <div className="flex justify-between gap-3 border-t border-line bg-mist/30 px-4 py-2.5">
+              <p className="text-xs leading-relaxed text-steel">
+                {fields.length}{" "}
+                {fields.length === 1 ? "item" : "items"}
+              </p>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  append({ ...EMPTY })
+                }
+                className="h-7 gap-1.5 px-2 text-xs"
+              >
+                <Plus
+                  className="size-3.5"
+                  aria-hidden="true"
+                />
+
+                Add Another
+              </Button>
+            </div>
+          ) : null}
+        </section>
+
+        {/* ======================================
+            TRANSPORT DETAILS
+            ====================================== */}
+
+        <section className="min-w-0 rounded-[3px] border border-line bg-white">
+
+          <div className="border-b border-line px-4 py-3.5">
+            <h3 className={sectionTitleClass}>
+              <Truck
+                className="size-4 shrink-0 text-steel"
+                aria-hidden="true"
+              />
+
+              Transport Details
+            </h3>
+
+            <p className="mt-1 text-xs leading-relaxed text-steel">
+              Enter vehicle and driver information,
+              if available.
+            </p>
+          </div>
+
+          <div className="grid min-w-0 gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Field
+              label="Vehicle Number"
+              htmlFor="veh"
+              error={err("vehicleNumber")}
+            >
+              <Input
+                id="veh"
+                placeholder="OD 02 AB 1234"
+                className="uppercase"
+                {...register("vehicleNumber")}
+              />
+            </Field>
+
+            <Field
+              label="Driver Name"
+              htmlFor="drv"
+              error={err("driverName")}
+            >
+              <Input
+                id="drv"
+                placeholder="Enter driver name"
+                {...register("driverName")}
+              />
+            </Field>
+
+            <Field
+              label="Driver Mobile"
+              htmlFor="drvp"
+              error={err("driverPhone")}
+              className="sm:col-span-2 xl:col-span-1"
+            >
+              <Input
+                id="drvp"
+                type="tel"
+                autoComplete="tel"
+                placeholder="Enter mobile number"
+                aria-invalid={!!err("driverPhone")}
+                {...register("driverPhone")}
+              />
+            </Field>
+          </div>
+        </section>
       </fieldset>
 
-      {type === "exit" && warnings.length ? (
-        <Alert tone="warn" title="Differences from Material Entry Pass">
-          <ul className="list-disc pl-5">
-            {warnings.map((w, i) => (
-              <li key={i}>
-                {w.kind === "missing_on_exit" ? `"${w.description}" (${w.entryQty}) is missing` : w.kind === "quantity_differs" ? `"${w.description}": entry ${w.entryQty}, exit ${w.exitQty}` : `"${w.description}" (${w.exitQty}) was not on the entry pass`}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1">The organizers will review these differences.</p>
-        </Alert>
+      {/* Exit pass differences */}
+      {type === "exit" && entryItems ? (
+        <ExitWarnings
+          control={control}
+          entryItems={entryItems}
+        />
       ) : null}
 
+      {/* Draft save error */}
+      {saveError && !readOnly ? (
+        <Alert
+          tone={saveError.tone}
+          title={saveError.text}
+        />
+      ) : null}
+
+      {/* Submission response */}
       {msg ? (
         <Alert tone={msg.tone} title={msg.text}>
           {msg.list?.length ? (
-            <ul className="list-disc pl-5">
-              {msg.list.slice(0, 8).map((m, i) => (
-                <li key={i}>{m}</li>
-              ))}
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed">
+              {[...new Set(msg.list)]
+                .slice(0, 8)
+                .map((message) => (
+                  <li key={message}>
+                    {message}
+                  </li>
+                ))}
             </ul>
           ) : null}
         </Alert>
       ) : null}
-      {!readOnly ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-ink pt-3">
-          <p className="text-xs text-steel" aria-live="polite">
-            {saved ? `Draft saved ${saved}` : null}
-          </p>
-          <Button type="submit" disabled={busy}>
-            {busy ? "Submitting…" : version > 0 ? `Submit Version ${version + 1}` : "Submit for Approval"}
-          </Button>
+
+      {/* ========================================
+          SAVE AND SUBMIT ACTIONS
+          ======================================== */}
+
+      {!readOnly && !submitted ? (
+        <div className="flex min-w-0 flex-col gap-3 rounded-[3px] border border-line bg-mist/40 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+
+          <DraftStatus
+            status={status}
+            saved={saved}
+          />
+
+          <div className="grid min-w-0 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={
+                busy ||
+                status === "saving" ||
+                status === "saved" ||
+                conflict.current
+              }
+              onClick={() => void saveDraft()}
+              className="h-auto min-h-10 w-full whitespace-normal px-3 py-2 text-xs sm:w-auto"
+            >
+              <Save
+                className="size-4 shrink-0"
+                aria-hidden="true"
+              />
+
+              Save Draft
+            </Button>
+
+            <Button
+              type="submit"
+              disabled={
+                busy || conflict.current
+              }
+              aria-busy={busy}
+              className="h-auto min-h-10 w-full whitespace-normal px-4 py-2.5 text-sm leading-snug sm:w-auto"
+            >
+              {busy ? (
+                <LoaderCircle
+                  className="size-4 shrink-0 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Send
+                  className="size-4 shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+
+              {busy
+                ? "Submitting…"
+                : version > 0
+                  ? `Submit Version ${version + 1}`
+                  : "Submit for Approval"}
+            </Button>
+          </div>
         </div>
       ) : null}
     </form>

@@ -1,75 +1,424 @@
+
 @import "tailwindcss";
 
+/* =========================================================
+   FUTUREX EXHIBITOR CONNECT
+   Global design system
+   Industrial · Premium · Responsive · Accessible
+   ========================================================= */
+
 @theme {
+  /* -------------------------------------------------------
+     Existing brand colours
+     ------------------------------------------------------- */
+
   --color-ink: #202222;
   --color-ink-2: #3a3a3a;
   --color-steel: #6f7070;
   --color-mist: #f3f3f2;
   --color-line: #dcdcdb;
+
   --color-hazard: #faa819;
   --color-hazard-soft: #fff4de;
+
+  /* -------------------------------------------------------
+     Semantic colours
+     ------------------------------------------------------- */
+
   --color-ok: #1f7a4d;
   --color-ok-soft: #e6f4ec;
+
   --color-warn: #8a5a00;
   --color-warn-soft: #fff4de;
+
   --color-bad: #b3261e;
   --color-bad-soft: #fdecea;
+
   --color-info: #1d4f91;
   --color-info-soft: #e8eff9;
-  --font-sans: "Montserrat", ui-sans-serif, system-ui, "Segoe UI", Arial, sans-serif;
-  --font-display: "Anton", "Montserrat", Impact, sans-serif;
+
+  /* -------------------------------------------------------
+     Typography
+     ------------------------------------------------------- */
+
+  --font-sans:
+    "Montserrat",
+    ui-sans-serif,
+    system-ui,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+
+  --font-display:
+    "Anton",
+    "Montserrat",
+    Impact,
+    sans-serif;
+
+  /* Preserve the existing industrial corner treatment */
+
   --radius-sm: 2px;
   --radius: 3px;
+
+  /* Subtle, reusable elevation */
+
+  --shadow-panel:
+    0 1px 2px rgb(32 34 34 / 0.04),
+    0 3px 8px rgb(32 34 34 / 0.035);
+
+  --shadow-panel-hover:
+    0 2px 4px rgb(32 34 34 / 0.05),
+    0 6px 16px rgb(32 34 34 / 0.06);
+
+  /* Motion tokens */
+
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* =========================================================
+   DOCUMENT FOUNDATION
+   ========================================================= */
 
 @layer base {
   html {
+    min-height: 100%;
     color: var(--color-ink);
-    background: #ffffff;
+    background-color: #ffffff;
+
     -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+
+    color-scheme: light;
   }
+
   body {
+    min-height: 100dvh;
+    margin: 0;
+
     font-family: var(--font-sans);
-    font-size: 15px;
-    line-height: 1.55;
+    font-size: 0.9375rem;
+    font-weight: 400;
+
+    line-height: 1.6;
+    letter-spacing: -0.012em;
+
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
+  /* -------------------------------------------------------
+     Typography hierarchy
+     ------------------------------------------------------- */
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    color: inherit;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+
+  h1 {
+    line-height: 1.18;
+  }
+
+  h2 {
+    line-height: 1.25;
+  }
+
+  h3 {
+    line-height: 1.35;
+  }
+
+  h4,
+  h5,
+  h6 {
+    line-height: 1.4;
+  }
+
+  p {
+    overflow-wrap: break-word;
+  }
+
+  small {
+    line-height: 1.5;
+  }
+
+  strong,
+  b {
+    font-weight: 600;
+  }
+
+  a {
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+  }
+
+  /* -------------------------------------------------------
+     Forms and interactive controls
+     ------------------------------------------------------- */
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    opacity: 1;
+    color: var(--color-steel);
+  }
+
+  /* Prevent iOS input zoom on small screens */
+
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font-size: 1rem;
+    }
+  }
+
+  /* -------------------------------------------------------
+     Keyboard accessibility
+     ------------------------------------------------------- */
+
   :focus-visible {
-    outline: 3px solid var(--color-hazard);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-hazard);
+    outline-offset: 3px;
   }
-  /* Dark surfaces get a light inner ring so focus stays visible */
+
   .surface-dark :focus-visible {
     outline-color: var(--color-hazard);
     box-shadow: 0 0 0 2px var(--color-ink);
   }
-  h1,
-  h2,
-  h3 {
-    line-height: 1.2;
+
+  /* -------------------------------------------------------
+     Images and media
+     ------------------------------------------------------- */
+
+  img,
+  video,
+  canvas {
+    max-width: 100%;
   }
-  a {
-    text-underline-offset: 3px;
+
+  img,
+  video {
+    height: auto;
   }
+
+  /* -------------------------------------------------------
+     Text selection
+     ------------------------------------------------------- */
+
+  ::selection {
+    color: var(--color-ink);
+    background-color: var(--color-hazard-soft);
+  }
+
+  /* -------------------------------------------------------
+     Reduced motion accessibility
+     ------------------------------------------------------- */
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
     }
   }
 }
 
+/* =========================================================
+   EXISTING BRAND UTILITIES
+   ========================================================= */
+
 @utility hazard-stripe {
-  background-image: repeating-linear-gradient(-45deg, var(--color-hazard) 0 10px, var(--color-ink) 10px 20px);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--color-hazard) 0 10px,
+    var(--color-ink) 10px 20px
+  );
 }
 
 @utility font-display {
   font-family: var(--font-display);
-  letter-spacing: 0.02em;
   font-weight: 400;
+  letter-spacing: 0.02em;
 }
 
 @utility tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================
+   REUSABLE LAYOUT UTILITIES
+
+   Opt-in utilities: existing layouts are not overridden.
+   ========================================================= */
+
+@utility page-gutter {
+  padding-inline: clamp(1rem, 2.5vw, 2rem);
+}
+
+@utility section-gap {
+  gap: clamp(1.25rem, 2.5vw, 2rem);
+}
+
+@utility panel-padding {
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+@utility content-readable {
+  max-width: 72ch;
+  overflow-wrap: break-word;
+}
+
+@utility text-balance {
+  text-wrap: balance;
+}
+
+@utility text-pretty {
+  text-wrap: pretty;
+}
+
+/* =========================================================
+   TABLE AND SCROLL UTILITIES
+   ========================================================= */
+
+@utility table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #c7c8c7 transparent;
+}
+
+@utility scrollbar-subtle {
+  scrollbar-width: thin;
+  scrollbar-color: #c7c8c7 transparent;
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* =========================================================
+   LIGHTWEIGHT MOTION
+
+   CSS only — no JavaScript animation library required.
+   Apply selectively to components.
+   ========================================================= */
+
+@keyframes futurex-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes futurex-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-soft-fade {
+  animation: futurex-fade-in 180ms ease-out both;
+}
+
+@utility animate-soft-enter {
+  animation: futurex-enter 220ms var(--ease-smooth) both;
+}
+
+@utility transition-soft {
+  transition-property:
+    color,
+    background-color,
+    border-color,
+    box-shadow,
+    opacity,
+    transform;
+
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-smooth);
+}
+
+@utility press-feedback {
+  transition:
+    transform 120ms ease-out,
+    opacity 120ms ease-out;
+
+  &:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+}
+
+@utility interactive-panel {
+  transition:
+    border-color 180ms ease-out,
+    box-shadow 180ms ease-out;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      box-shadow: var(--shadow-panel-hover);
+    }
+  }
+}
+
+/* =========================================================
+   PRINT
+
+   Keep documents, approvals and printable passes clean.
+   ========================================================= */
+
+@media print {
+  html,
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

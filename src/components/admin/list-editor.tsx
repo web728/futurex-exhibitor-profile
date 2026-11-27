@@ -1,107 +1,648 @@
+
 "use client";
 
-import * as React from "react";
-import { useActionState } from "react";
-import { ChevronDown, ChevronUp, Plus, Trash } from "lucide-react";
-import { Button, Input, Select, Textarea } from "@/components/ui";
-import { FormMessage, SubmitButton, type FormState } from "@/components/form-bits";
+import {
+  memo,
+  useActionState,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  Trash2,
+  Save,
+  ListChecks,
+  GripVertical,
+  LockKeyhole,
+} from "lucide-react";
+
+import {
+  Badge,
+  Button,
+  Input,
+  Select,
+  Textarea,
+} from "@/components/ui";
+
+import {
+  FormMessage,
+  SubmitButton,
+  type FormState,
+} from "@/components/form-bits";
+
+import { cn } from "@/lib/utils";
+
+// ==============================================
+// TYPES
+// ==============================================
 
 export interface ListField {
   key: string;
   label: string;
-  type: "text" | "textarea" | "checkbox" | "select" | "datetime";
-  options?: { value: string; label: string }[];
+
+  type:
+    | "text"
+    | "textarea"
+    | "checkbox"
+    | "select"
+    | "datetime";
+
+  options?: {
+    value: string;
+    label: string;
+  }[];
+
   wide?: boolean;
 }
 
-type Item = Record<string, string | boolean | null>;
+type Item = Record<
+  string,
+  string | boolean | null
+>;
+
+interface EditorItem {
+  id: number;
+  values: Item;
+}
+
+interface ListEditorProps {
+  fields: ListField[];
+  initial: Item[];
+
+  action: (
+    prev: FormState,
+    fd: FormData,
+  ) => Promise<FormState>;
+
+  disabled?: boolean;
+  addLabel: string;
+  emptyItem: Item;
+}
+
+interface EditorRowProps {
+  item: EditorItem;
+  index: number;
+  total: number;
+  fields: ListField[];
+  prefix: string;
+  disabled: boolean;
+
+  onChange: (
+    id: number,
+    key: string,
+    value: string | boolean,
+  ) => void;
+
+  onMove: (
+    id: number,
+    direction: -1 | 1,
+  ) => void;
+
+  onRemove: (id: number) => void;
+}
+
+// ==============================================
+// STYLING
+// ==============================================
+
+const reorderButtonClass =
+  "size-8 shrink-0 rounded-[3px] border border-line bg-white text-steel hover:border-steel/50 hover:bg-mist hover:text-ink disabled:opacity-35";
+
+const inputClass =
+  "h-11 min-w-0 text-base sm:h-10 sm:text-sm";
+
+// ==============================================
+// MEMOIZED EDITOR ROW
+// ==============================================
+
+const EditorRow = memo(function EditorRow({
+  item,
+  index,
+  total,
+  fields,
+  prefix,
+  disabled,
+  onChange,
+  onMove,
+  onRemove,
+}: EditorRowProps) {
+  return (
+    <section className="min-w-0 overflow-hidden rounded-[3px] border border-line bg-white">
+
+      {/* Item header */}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-mist/40 px-3 py-2.5 sm:px-4">
+
+        <div className="flex min-w-0 items-center gap-2">
+          <GripVertical
+            className="size-4 shrink-0 text-steel/70"
+            aria-hidden="true"
+          />
+
+          <span className="tabular inline-flex min-h-6 min-w-7 shrink-0 items-center justify-center rounded-[3px] border border-line bg-white px-1.5 text-[11px] font-semibold text-ink-2">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+
+          <span className="text-xs font-semibold text-ink">
+            Item {index + 1}
+          </span>
+        </div>
+
+        {/* Reorder and remove actions */}
+        {!disabled ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={index === 0}
+              onClick={() =>
+                onMove(item.id, -1)
+              }
+              aria-label={`Move item ${index + 1} up`}
+              title="Move Up"
+              className={reorderButtonClass}
+            >
+              <ChevronUp
+                className="size-4"
+                aria-hidden="true"
+              />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={index === total - 1}
+              onClick={() =>
+                onMove(item.id, 1)
+              }
+              aria-label={`Move item ${index + 1} down`}
+              title="Move Down"
+              className={reorderButtonClass}
+            >
+              <ChevronDown
+                className="size-4"
+                aria-hidden="true"
+              />
+            </Button>
+
+            <span
+              className="mx-0.5 h-5 w-px bg-line"
+              aria-hidden="true"
+            />
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                onRemove(item.id)
+              }
+              aria-label={`Remove item ${index + 1}`}
+              className="h-8 gap-1.5 rounded-[3px] px-2 text-xs text-bad hover:bg-bad-soft hover:text-bad"
+            >
+              <Trash2
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+
+              Remove
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Item fields */}
+      <div className="grid min-w-0 items-start gap-3.5 p-3 sm:grid-cols-2 sm:p-4 2xl:grid-cols-4">
+        {fields.map((field) => {
+          const id =
+            `${prefix}-${item.id}-${field.key}`;
+
+          const value =
+            item.values[field.key];
+
+          const wide =
+            field.wide ||
+            field.type === "textarea";
+
+          return (
+            <div
+              key={field.key}
+              className={cn(
+                "min-w-0 space-y-1.5",
+                wide &&
+                  "sm:col-span-2 2xl:col-span-4",
+              )}
+            >
+              {/* Checkbox field */}
+              {field.type === "checkbox" ? (
+                <label
+                  htmlFor={id}
+                  className={cn(
+                    "flex min-h-10 min-w-0 items-center gap-2.5",
+                    "rounded-[3px] border border-line bg-mist/30",
+                    "px-3 py-2.5 text-xs font-medium leading-relaxed",
+                    disabled
+                      ? "cursor-default"
+                      : "cursor-pointer transition-colors duration-150 hover:border-steel/50",
+                  )}
+                >
+                  <input
+                    id={id}
+                    type="checkbox"
+                    checked={!!value}
+                    onChange={(event) =>
+                      onChange(
+                        item.id,
+                        field.key,
+                        event.target.checked,
+                      )
+                    }
+                    className="size-4 shrink-0 accent-ink"
+                  />
+
+                  <span className="min-w-0 break-words">
+                    {field.label}
+                  </span>
+                </label>
+              ) : (
+                <>
+                  {/* Field label */}
+                  <label
+                    htmlFor={id}
+                    className="block text-xs font-semibold leading-snug text-ink-2"
+                  >
+                    {field.label}
+                  </label>
+
+                  {/* Long text */}
+                  {field.type === "textarea" ? (
+                    <Textarea
+                      id={id}
+                      rows={3}
+                      value={String(value ?? "")}
+                      onChange={(event) =>
+                        onChange(
+                          item.id,
+                          field.key,
+                          event.target.value,
+                        )
+                      }
+                      className="min-h-24 text-base leading-relaxed sm:text-sm"
+                    />
+                  ) : field.type === "select" ? (
+                    <Select
+                      id={id}
+                      value={String(value ?? "")}
+                      onChange={(event) =>
+                        onChange(
+                          item.id,
+                          field.key,
+                          event.target.value,
+                        )
+                      }
+                      className={inputClass}
+                    >
+                      {field.options?.map(
+                        (option) => (
+                          <option
+                            key={option.value}
+                            value={option.value}
+                          >
+                            {option.label}
+                          </option>
+                        ),
+                      )}
+                    </Select>
+                  ) : (
+                    <Input
+                      id={id}
+                      type={
+                        field.type === "datetime"
+                          ? "datetime-local"
+                          : "text"
+                      }
+                      value={String(value ?? "")}
+                      onChange={(event) =>
+                        onChange(
+                          item.id,
+                          field.key,
+                          event.target.value,
+                        )
+                      }
+                      className={inputClass}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+});
+
+// ==============================================
+// LIST EDITOR
+// ==============================================
 
 export function ListEditor({
   fields,
   initial,
   action,
-  disabled,
+  disabled = false,
   addLabel,
   emptyItem,
-}: {
-  fields: ListField[];
-  initial: Item[];
-  action: (prev: FormState, fd: FormData) => Promise<FormState>;
-  disabled?: boolean;
-  addLabel: string;
-  emptyItem: Item;
-}) {
-  const [items, setItems] = React.useState<Item[]>(initial);
-  const [state, formAction] = useActionState(action, null);
-  const set = (i: number, k: string, v: string | boolean) => setItems((arr) => arr.map((it, j) => (j === i ? { ...it, [k]: v } : it)));
-  const move = (i: number, d: -1 | 1) =>
-    setItems((arr) => {
-      const j = i + d;
-      if (j < 0 || j >= arr.length) return arr;
-      const c = [...arr];
-      [c[i], c[j]] = [c[j], c[i]];
-      return c;
-    });
+}: ListEditorProps) {
+  const prefix = useId();
+
+  const nextId = useRef(initial.length);
+
+  const [items, setItems] =
+    useState<EditorItem[]>(() =>
+      initial.map((values, index) => ({
+        id: index,
+        values: { ...values },
+      })),
+    );
+
+  const [state, formAction, pending] =
+    useActionState(action, null);
+
+  const locked = disabled || pending;
+
+  // Preserve the original server-side JSON structure.
+  // Internal React IDs are never included in the payload.
+  const payload = useMemo(
+    () =>
+      JSON.stringify(
+        items.map((item) => item.values),
+      ),
+    [items],
+  );
+
+  // ============================================
+  // UPDATE ITEM FIELD
+  // ============================================
+
+  const updateItem = useCallback(
+    (
+      id: number,
+      key: string,
+      value: string | boolean,
+    ) => {
+      if (locked) return;
+
+      setItems((current) =>
+        current.map((item) => {
+          if (
+            item.id !== id ||
+            item.values[key] === value
+          ) {
+            return item;
+          }
+
+          return {
+            ...item,
+            values: {
+              ...item.values,
+              [key]: value,
+            },
+          };
+        }),
+      );
+    },
+    [locked],
+  );
+
+  // ============================================
+  // REORDER ITEM
+  // ============================================
+
+  const moveItem = useCallback(
+    (
+      id: number,
+      direction: -1 | 1,
+    ) => {
+      if (locked) return;
+
+      setItems((current) => {
+        const index = current.findIndex(
+          (item) => item.id === id,
+        );
+
+        const target = index + direction;
+
+        if (
+          index < 0 ||
+          target < 0 ||
+          target >= current.length
+        ) {
+          return current;
+        }
+
+        const reordered = [...current];
+
+        [
+          reordered[index],
+          reordered[target],
+        ] = [
+          reordered[target],
+          reordered[index],
+        ];
+
+        return reordered;
+      });
+    },
+    [locked],
+  );
+
+  // ============================================
+  // REMOVE ITEM
+  // ============================================
+
+  const removeItem = useCallback(
+    (id: number) => {
+      if (locked) return;
+
+      setItems((current) =>
+        current.filter(
+          (item) => item.id !== id,
+        ),
+      );
+    },
+    [locked],
+  );
+
+  // ============================================
+  // ADD ITEM
+  // ============================================
+
+  function addItem() {
+    if (locked) return;
+
+    const id = nextId.current++;
+
+    setItems((current) => [
+      ...current,
+      {
+        id,
+        values: { ...emptyItem },
+      },
+    ]);
+  }
+
   return (
-    <form action={formAction} className="space-y-3">
-      <input type="hidden" name="json" value={JSON.stringify(items.map((it) => Object.fromEntries(Object.entries(it).map(([k, v]) => [k, v === null ? null : v]))))} />
-      <fieldset disabled={disabled} className="space-y-3">
-        {items.map((it, i) => (
-          <div key={i} className="grid gap-2 border border-line p-3 md:grid-cols-4">
-            {fields.map((f) => {
-              const id = `${f.key}-${i}`;
-              const v = it[f.key];
-              return (
-                <div key={f.key} className={f.wide || f.type === "textarea" ? "md:col-span-4" : ""}>
-                  {f.type === "checkbox" ? (
-                    <label htmlFor={id} className="flex items-center gap-2 pt-6 text-sm">
-                      <input id={id} type="checkbox" checked={!!v} onChange={(e) => set(i, f.key, e.target.checked)} className="accent-ink" /> {f.label}
-                    </label>
-                  ) : (
-                    <>
-                      <label htmlFor={id} className="text-xs font-semibold">
-                        {f.label}
-                      </label>
-                      {f.type === "textarea" ? (
-                        <Textarea id={id} rows={3} value={String(v ?? "")} onChange={(e) => set(i, f.key, e.target.value)} />
-                      ) : f.type === "select" ? (
-                        <Select id={id} value={String(v ?? "")} onChange={(e) => set(i, f.key, e.target.value)}>
-                          {f.options?.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </Select>
-                      ) : (
-                        <Input id={id} type={f.type === "datetime" ? "datetime-local" : "text"} value={String(v ?? "")} onChange={(e) => set(i, f.key, e.target.value)} />
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-            <div className="flex gap-1 md:col-span-4 md:justify-end">
-              <Button variant="ghost" size="sm" onClick={() => move(i, -1)} aria-label={`Move item ${i + 1} up`}>
-                <ChevronUp aria-hidden />
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => move(i, 1)} aria-label={`Move item ${i + 1} down`}>
-                <ChevronDown aria-hidden />
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setItems((a) => a.filter((_, j) => j !== i))} aria-label={`Remove item ${i + 1}`}>
-                <Trash aria-hidden /> Remove
-              </Button>
+    <form
+      action={formAction}
+      aria-busy={pending}
+      className="min-w-0 space-y-4"
+      onSubmit={(event) => {
+        if (locked) {
+          event.preventDefault();
+        }
+      }}
+    >
+      {/* Original server action payload */}
+      <input
+        type="hidden"
+        name="json"
+        value={payload}
+        readOnly
+      />
+
+      {/* List summary */}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[3px] border border-line bg-mist/40 px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ListChecks
+            className="size-[18px] shrink-0 text-steel"
+            aria-hidden="true"
+          />
+
+          <div className="min-w-0">
+            <p className="text-xs font-semibold leading-snug">
+              Configured Items
+            </p>
+
+            <p className="mt-1 text-[11px] leading-relaxed text-steel">
+              {disabled
+                ? "Configuration is read only."
+                : "Manage details and display order."}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="neutral">
+            {items.length}{" "}
+            {items.length === 1
+              ? "Item"
+              : "Items"}
+          </Badge>
+
+          {disabled ? (
+            <Badge tone="dark">
+              <LockKeyhole
+                className="size-3"
+                aria-hidden="true"
+              />
+
+              Read Only
+            </Badge>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Editable list */}
+      <fieldset
+        disabled={locked}
+        className="min-w-0 space-y-3"
+      >
+        {items.length ? (
+          items.map((item, index) => (
+            <EditorRow
+              key={item.id}
+              item={item}
+              index={index}
+              total={items.length}
+              fields={fields}
+              prefix={prefix}
+              disabled={disabled}
+              onChange={updateItem}
+              onMove={moveItem}
+              onRemove={removeItem}
+            />
+          ))
+        ) : (
+          <div className="rounded-[3px] border border-dashed border-line bg-mist/30 px-4 py-7 text-center">
+            <ListChecks
+              className="mx-auto mb-2 size-6 text-steel"
+              aria-hidden="true"
+            />
+
+            <p className="text-sm font-semibold">
+              No items configured
+            </p>
+
+            {!disabled ? (
+              <p className="mt-1 text-xs leading-relaxed text-steel">
+                Select the add button to create
+                your first item.
+              </p>
+            ) : null}
+          </div>
+        )}
+
+        {/* Add and save actions */}
+        {!disabled ? (
+          <div className="flex min-w-0 flex-col gap-3 rounded-[3px] border border-line bg-mist/30 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={addItem}
+              className="h-auto min-h-10 w-full gap-2 whitespace-normal px-3 py-2 text-xs leading-snug sm:w-auto"
+            >
+              <Plus
+                className="size-4 shrink-0"
+                aria-hidden="true"
+              />
+
+              {addLabel}
+            </Button>
+
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+              <p className="text-xs leading-relaxed text-steel">
+                Changes apply after saving.
+              </p>
+
+              <SubmitButton
+                size="sm"
+                variant="dark"
+                disabled={locked}
+                pendingText="Saving…"
+                className="h-auto min-h-10 w-full gap-2 whitespace-normal px-4 py-2 text-xs leading-snug sm:w-auto"
+              >
+                <Save
+                  className="size-4 shrink-0"
+                  aria-hidden="true"
+                />
+
+                Save Changes
+              </SubmitButton>
             </div>
           </div>
-        ))}
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => setItems((a) => [...a, { ...emptyItem }])}>
-            <Plus aria-hidden /> {addLabel}
-          </Button>
-          <SubmitButton size="sm" variant="dark">
-            Save
-          </SubmitButton>
-        </div>
+        ) : null}
       </fieldset>
+
+      {/* Server response */}
       <FormMessage state={state} />
     </form>
   );
