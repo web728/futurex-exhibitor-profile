@@ -170,9 +170,7 @@ export function StallForm({
             ))}
           </Select>
         </Field>
-        <Field label="Zone" htmlFor="zone">
-          <Input id="zone" name="zone" defaultValue={initial.zone} className={roCls} />
-        </Field>
+       
       </fieldset>
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       {!readOnly ? (
