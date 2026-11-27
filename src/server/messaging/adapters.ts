@@ -1,6 +1,14 @@
+
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+
+import nodemailer, { type Transporter } from "nodemailer";
+import type SMTPTransport from "nodemailer/lib/smtp-transport";
+
+// =========================================================
+// MESSAGE INTERFACES
+// =========================================================
 
 export interface OutgoingEmail {
   to: string;
@@ -17,107 +25,396 @@ export interface OutgoingWhatsApp {
 }
 
 /**
- * `sent`      — accepted by a real provider (provider message id recorded)
- * `simulated` — local adapter only; nothing left this machine
- * `skipped`   — not attempted (provider unavailable / not configured)
+ * sent      — accepted by a real provider
+ * simulated — local development only
+ * skipped   — delivery was not attempted
  */
+
 export type DeliveryResult =
-  | { status: "sent"; provider: string; providerMessageId: string }
-  | { status: "simulated"; provider: string; providerMessageId: string }
-  | { status: "skipped"; provider: string; reason: string };
+  | {
+      status: "sent";
+      provider: string;
+      providerMessageId: string;
+    }
+  | {
+      status: "simulated";
+      provider: string;
+      providerMessageId: string;
+    }
+  | {
+      status: "skipped";
+      provider: string;
+      reason: string;
+    };
 
 export interface EmailAdapter {
   name: string;
   send(msg: OutgoingEmail): Promise<DeliveryResult>;
 }
+
 export interface WhatsAppAdapter {
   name: string;
   send(msg: OutgoingWhatsApp): Promise<DeliveryResult>;
 }
 
+// =========================================================
+// LOCAL EMAIL ADAPTER
+// Development and testing only
+// =========================================================
+
 export class LocalEmailAdapter implements EmailAdapter {
   name = "local";
-  constructor(private dir: string) {}
+
+  constructor(private readonly dir: string) {}
+
   async send(msg: OutgoingEmail): Promise<DeliveryResult> {
     const id = randomUUID();
-    await fs.mkdir(this.dir, { recursive: true });
-    const file = path.join(this.dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${id}.json`);
-    await fs.writeFile(file, JSON.stringify({ ...msg, simulated: true, writtenAt: new Date().toISOString() }, null, 2), "utf8");
-    return { status: "simulated", provider: this.name, providerMessageId: id };
-  }
-}
 
-export class SendGridEmailAdapter implements EmailAdapter {
-  name = "sendgrid";
-  constructor(
-    private apiKey: string,
-    private from: string,
-    private replyTo?: string,
-  ) {}
-  async send(msg: OutgoingEmail): Promise<DeliveryResult> {
-    // Official SDK – no hand-written endpoints.
-    const sg = (await import("@sendgrid/mail")).default;
-    sg.setApiKey(this.apiKey);
-    const [resp] = await sg.send({
-      to: msg.to,
-      from: this.from,
-      replyTo: this.replyTo || undefined,
-      subject: msg.subject,
-      text: msg.text,
-      html: msg.html,
-      customArgs: { idempotency_key: msg.idempotencyKey.slice(0, 200) },
+    await fs.mkdir(this.dir, {
+      recursive: true,
     });
-    if (resp.statusCode < 200 || resp.statusCode >= 300) throw new Error(`SendGrid responded ${resp.statusCode}`);
-    const header = resp.headers?.["x-message-id"];
-    return { status: "sent", provider: this.name, providerMessageId: Array.isArray(header) ? header[0] : String(header ?? "") };
+
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, "-");
+
+    const file = path.join(
+      this.dir,
+      `${timestamp}-${id}.json`,
+    );
+
+    await fs.writeFile(
+      file,
+      JSON.stringify(
+        {
+          ...msg,
+          simulated: true,
+          writtenAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    return {
+      status: "simulated",
+      provider: this.name,
+      providerMessageId: id,
+    };
   }
 }
 
-export class LocalWhatsAppAdapter implements WhatsAppAdapter {
-  name = "local-whatsapp";
-  constructor(private dir: string) {}
-  async send(msg: OutgoingWhatsApp): Promise<DeliveryResult> {
-    const id = randomUUID();
-    await fs.mkdir(this.dir, { recursive: true });
-    await fs.writeFile(path.join(this.dir, `whatsapp-${Date.now()}-${id}.json`), JSON.stringify({ ...msg, simulated: true }, null, 2), "utf8");
-    return { status: "simulated", provider: this.name, providerMessageId: id };
+// =========================================================
+// SMTP CONFIGURATION
+// =========================================================
+
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  password: string;
+  from: string;
+  fromName?: string;
+  replyTo?: string;
+}
+
+// =========================================================
+// NODEMAILER SMTP EMAIL ADAPTER
+// Gmail and standard SMTP servers
+// =========================================================
+
+export class SmtpEmailAdapter implements EmailAdapter {
+  name = "smtp";
+
+  private readonly transporter: Transporter<SMTPTransport.SentMessageInfo>;
+
+  constructor(private readonly config: SmtpConfig) {
+    const options: SMTPTransport.Options = {
+      host: config.host,
+
+      port: config.port,
+
+      secure: config.secure,
+
+      auth: {
+        user: config.user,
+        pass: config.password,
+      },
+
+      requireTLS: !config.secure,
+
+      connectionTimeout: 15000,
+
+      greetingTimeout: 15000,
+
+      socketTimeout: 30000,
+
+      tls: {
+        minVersion: "TLSv1.2",
+        rejectUnauthorized: true,
+      },
+    };
+
+    this.transporter = nodemailer.createTransport(options);
+  }
+
+  /**
+   * Verify SMTP connection and authentication.
+   * Does not send an email.
+   */
+
+  async verify(): Promise<boolean> {
+    return this.transporter.verify();
+  }
+
+  /**
+   * Send an email using the configured SMTP provider.
+   */
+
+  async send(msg: OutgoingEmail): Promise<DeliveryResult> {
+    const info = await this.transporter.sendMail({
+      from: {
+        name:
+          this.config.fromName ||
+          "Futurex Exhibitor Connect",
+
+        address: this.config.from,
+      },
+
+      to: msg.to,
+
+      replyTo: this.config.replyTo || undefined,
+
+      subject: msg.subject,
+
+      text: msg.text,
+
+      html: msg.html,
+
+      headers: {
+        "X-Futurex-Idempotency-Key":
+          msg.idempotencyKey.slice(0, 200),
+      },
+
+      disableFileAccess: true,
+
+      disableUrlAccess: true,
+    });
+
+    if (!info.accepted || info.accepted.length === 0) {
+      throw new Error(
+        "SMTP server did not accept the recipient.",
+      );
+    }
+
+    console.log("[mail] SMTP message accepted", {
+      provider: this.name,
+      messageId: info.messageId,
+    });
+
+    return {
+      status: "sent",
+      provider: this.name,
+      providerMessageId: String(info.messageId || ""),
+    };
   }
 }
+
+// =========================================================
+// LOCAL WHATSAPP ADAPTER
+// =========================================================
+
+export class LocalWhatsAppAdapter
+  implements WhatsAppAdapter
+{
+  name = "local-whatsapp";
+
+  constructor(private readonly dir: string) {}
+
+  async send(
+    msg: OutgoingWhatsApp,
+  ): Promise<DeliveryResult> {
+    const id = randomUUID();
+
+    await fs.mkdir(this.dir, {
+      recursive: true,
+    });
+
+    const file = path.join(
+      this.dir,
+      `whatsapp-${Date.now()}-${id}.json`,
+    );
+
+    await fs.writeFile(
+      file,
+      JSON.stringify(
+        {
+          ...msg,
+          simulated: true,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    return {
+      status: "simulated",
+      provider: this.name,
+      providerMessageId: id,
+    };
+  }
+}
+
+// =========================================================
+// AI SENSE WHATSAPP ADAPTER
+// =========================================================
 
 /**
- * AI Sense WhatsApp adapter. The provider's API documentation has not been supplied, so no endpoint is
- * implemented (we do not invent APIs). Messages are recorded as skipped with an explicit reason.
- * Implement `send` here once the official documentation and credentials are available.
+ * AI Sense integration is intentionally disabled until
+ * official API documentation and credentials are available.
  */
-export class AiSenseWhatsAppAdapter implements WhatsAppAdapter {
+
+export class AiSenseWhatsAppAdapter
+  implements WhatsAppAdapter
+{
   name = "aisense";
-  async send(_msg: OutgoingWhatsApp): Promise<DeliveryResult> {
-    return { status: "skipped", provider: this.name, reason: "AI Sense adapter pending API documentation – not sent." };
+
+  async send(
+    _msg: OutgoingWhatsApp,
+  ): Promise<DeliveryResult> {
+    return {
+      status: "skipped",
+      provider: this.name,
+      reason:
+        "AI Sense adapter pending API documentation – not sent.",
+    };
   }
 }
 
-export class DisabledWhatsAppAdapter implements WhatsAppAdapter {
+// =========================================================
+// DISABLED WHATSAPP ADAPTER
+// =========================================================
+
+export class DisabledWhatsAppAdapter
+  implements WhatsAppAdapter
+{
   name = "disabled";
+
   async send(): Promise<DeliveryResult> {
-    return { status: "skipped", provider: this.name, reason: "WhatsApp delivery disabled." };
+    return {
+      status: "skipped",
+      provider: this.name,
+      reason: "WhatsApp delivery disabled.",
+    };
   }
 }
 
-export function emailAdapterFromEnv(e: NodeJS.ProcessEnv = process.env): EmailAdapter {
-  if (e.EMAIL_PROVIDER === "sendgrid") {
-    if (!e.SENDGRID_API_KEY || !e.EMAIL_FROM) throw new Error("EMAIL_PROVIDER=sendgrid requires SENDGRID_API_KEY and EMAIL_FROM");
-    return new SendGridEmailAdapter(e.SENDGRID_API_KEY, e.EMAIL_FROM, e.EMAIL_REPLY_TO);
+// =========================================================
+// EMAIL ADAPTER FACTORY
+// =========================================================
+
+export function emailAdapterFromEnv(
+  e: NodeJS.ProcessEnv = process.env,
+): EmailAdapter {
+  const provider = (
+    e.EMAIL_PROVIDER || "local"
+  ).trim().toLowerCase();
+
+  if (provider === "smtp") {
+    const host = e.SMTP_HOST?.trim();
+
+    const user = e.SMTP_USER?.trim();
+
+    const password = e.SMTP_PASS?.trim();
+
+    const from = e.EMAIL_FROM?.trim() || user;
+
+    const port = Number(e.SMTP_PORT || "465");
+
+    if (!host || !user || !password || !from) {
+      throw new Error(
+        "SMTP requires SMTP_HOST, SMTP_USER, SMTP_PASS and EMAIL_FROM.",
+      );
+    }
+
+    if (
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      throw new Error(
+        "Invalid SMTP_PORT. Expected a port between 1 and 65535.",
+      );
+    }
+
+    const secureValue = e.SMTP_SECURE
+      ?.trim()
+      .toLowerCase();
+
+    if (
+      secureValue !== undefined &&
+      secureValue !== "true" &&
+      secureValue !== "false"
+    ) {
+      throw new Error(
+        "SMTP_SECURE must be true or false.",
+      );
+    }
+
+    const secure =
+      secureValue === undefined
+        ? port === 465
+        : secureValue === "true";
+
+    return new SmtpEmailAdapter({
+      host,
+      port,
+      secure,
+      user,
+      password,
+      from,
+
+      fromName:
+        e.EMAIL_FROM_NAME?.trim() ||
+        "Futurex Exhibitor Connect",
+
+      replyTo:
+        e.EMAIL_REPLY_TO?.trim() ||
+        undefined,
+    });
   }
-  return new LocalEmailAdapter(e.MAIL_LOCAL_DIR || ".data/mail");
+
+  if (provider !== "local") {
+    throw new Error(
+      `Unsupported email provider: ${provider}`,
+    );
+  }
+
+  return new LocalEmailAdapter(
+    e.MAIL_LOCAL_DIR || ".data/mail",
+  );
 }
 
-export function whatsappAdapterFromEnv(e: NodeJS.ProcessEnv = process.env): WhatsAppAdapter {
+// =========================================================
+// WHATSAPP ADAPTER FACTORY
+// =========================================================
+
+export function whatsappAdapterFromEnv(
+  e: NodeJS.ProcessEnv = process.env,
+): WhatsAppAdapter {
   switch (e.WHATSAPP_PROVIDER) {
     case "aisense":
       return new AiSenseWhatsAppAdapter();
+
     case "disabled":
       return new DisabledWhatsAppAdapter();
+
     default:
-      return new LocalWhatsAppAdapter(e.MAIL_LOCAL_DIR || ".data/mail");
+      return new LocalWhatsAppAdapter(
+        e.MAIL_LOCAL_DIR || ".data/mail",
+      );
   }
 }
