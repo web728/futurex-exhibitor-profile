@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
-import { Check, Plus, Trash } from "lucide-react";
+import { Check, Plus, Trash, LoaderCircle, FileImage } from "lucide-react";
 import { Alert, Badge, Button, Checkbox, Field, Input, Select, Textarea } from "@/components/ui";
 import { ModuleFrame, errorAt, type FrameView } from "./module-frame";
 import { AssetUpload, uploadFile, type AssetInfo } from "./asset-upload";
@@ -25,7 +25,7 @@ function WordCounter({ text, max = 50, id }: { text: string; max?: number; id: s
 
 function SectionTitle({ id, children }: { id: string; children: React.ReactNode }) {
   return (
-    <h3 id={id} className="text-sm font-bold uppercase tracking-wide text-ink-2">
+    <h3 id={id} className="border-b border-line pb-2.5 text-sm font-semibold leading-snug text-ink">
       {children}
     </h3>
   );
@@ -71,6 +71,8 @@ function CatalogueFields({
   const [known, setKnown] = React.useState<Record<string, AssetInfo>>(assets);
   const [photoErr, setPhotoErr] = React.useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = React.useState(false);
+  const photoLock = React.useRef(false);
+  const [photoProgress, setPhotoProgress] = React.useState(0);
   const setAsset = (field: "logoAssetId" | "brochureAssetId" | "videoAssetId") => (id: string | null, info: AssetInfo | null) => {
     if (info) setKnown((k) => ({ ...k, [info.id]: info }));
     form.setValue(field, id, { shouldDirty: true });
@@ -78,27 +80,38 @@ function CatalogueFields({
   const photos = v.productPhotoAssetIds ?? [];
   const representing = v.representation === "agent" || v.representation === "indian_office";
 
-  async function addPhotos(files: FileList | null) {
-    if (!files?.length) return;
+  async function addPhotos(files: File[]) {
+    if (!files.length || disabled || photoLock.current) return;
     setPhotoErr(null);
-    const room = MAX_PRODUCT_PHOTOS - photos.length;
+    const current = form.getValues("productPhotoAssetIds") ?? [];
+    const room = Math.max(0, MAX_PRODUCT_PHOTOS - current.length);
     if (files.length > room) {
       setPhotoErr(`You can add ${room} more photo(s).`);
       return;
     }
+    photoLock.current = true;
     setPhotoBusy(true);
-    const added: string[] = [];
-    for (const f of Array.from(files)) {
-      try {
-        const a = await uploadFile("product_photo", f, companyId, () => undefined);
-        setKnown((k) => ({ ...k, [a.id]: a }));
-        added.push(a.id);
-      } catch (e) {
-        setPhotoErr(`${f.name}: ${e instanceof Error ? e.message : "upload failed"}`);
+    setPhotoProgress(0);
+    const errors: string[] = [];
+    try {
+      for (const [index, file] of files.entries()) {
+        try {
+          const asset = await uploadFile("product_photo", file, companyId, (pct) => {
+            setPhotoProgress(Math.round((index + pct / 100) / files.length * 100));
+          });
+          setKnown((known) => ({ ...known, [asset.id]: asset }));
+          const latest = form.getValues("productPhotoAssetIds") ?? [];
+          form.setValue("productPhotoAssetIds", [...latest, asset.id], { shouldDirty: true });
+        } catch (error) {
+          errors.push(`${file.name}: ${error instanceof Error ? error.message : "upload failed"}`);
+        }
       }
+      if (errors.length) setPhotoErr(errors.join("\n"));
+    } finally {
+      photoLock.current = false;
+      setPhotoBusy(false);
+      setPhotoProgress(0);
     }
-    form.setValue("productPhotoAssetIds", [...photos, ...added], { shouldDirty: true });
-    setPhotoBusy(false);
   }
 
   const checklist = [
@@ -115,10 +128,10 @@ function CatalogueFields({
   const req = checklist.filter((c) => c.required);
 
   return (
-    <div className="grid gap-8 xl:grid-cols-[1fr_260px]">
-      <div className="space-y-8">
-        <section aria-labelledby="dir-profile" className="space-y-2">
-          <div className="flex items-baseline justify-between gap-3">
+    <div className="grid min-w-0 gap-5 2xl:grid-cols-[minmax(0,1fr)_250px]">
+      <div className="min-w-0 space-y-5">
+        <section aria-labelledby="dir-profile" className="min-w-0 space-y-2 rounded-[4px] border border-line bg-white p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
             <SectionTitle id="dir-profile">Company Information</SectionTitle>
             {mode === "exhibitor" ? (
               <Link href="/portal/profile" className="text-xs font-semibold underline">
@@ -134,12 +147,12 @@ function CatalogueFields({
           </div>
         </section>
 
-        <section aria-labelledby="dir-rep" className="space-y-3">
+        <section aria-labelledby="dir-rep" className="min-w-0 space-y-3 rounded-[4px] border border-line bg-white p-4">
           <SectionTitle id="dir-rep">Representation</SectionTitle>
-          <fieldset className="flex flex-wrap gap-x-6 gap-y-2">
+          <fieldset className="grid gap-2 sm:grid-cols-2">
             <legend className="sr-only">Representation</legend>
             {REPRESENTATION_TYPES.map((t) => (
-              <label key={t} className="flex items-center gap-2 text-sm">
+              <label key={t} className="flex min-w-0 items-center gap-2.5 rounded-[3px] border border-line px-3 py-2.5 text-sm has-[:checked]:border-hazard has-[:checked]:bg-hazard-soft/50">
                 <input type="radio" value={t} className="accent-ink" {...form.register("representation")} />
                 {REPRESENTATION_LABELS[t]}
               </label>
@@ -173,7 +186,7 @@ function CatalogueFields({
           ) : null}
         </section>
 
-        <section aria-labelledby="dir-products" className="space-y-4">
+        <section aria-labelledby="dir-products" className="min-w-0 space-y-4 rounded-[4px] border border-line bg-white p-4">
           <SectionTitle id="dir-products">Products and Services</SectionTitle>
           <Field label="Company Description" htmlFor="desc" required error={errorAt(form, "productsDescription")}>
             <Textarea id="desc" rows={4} aria-describedby="desc-count" {...form.register("productsDescription")} />
@@ -188,7 +201,7 @@ function CatalogueFields({
           </Field>
         </section>
 
-        <section aria-labelledby="dir-assets" className="space-y-4">
+        <section aria-labelledby="dir-assets" className="min-w-0 space-y-4 rounded-[4px] border border-line bg-white p-4">
           <SectionTitle id="dir-assets">Marketing Assets</SectionTitle>
           <AssetUpload id="logo" kind="logo" accept="image/png,image/jpeg" label="Company Logo" required hint={ASSET_RULES.logo.label} value={v.logoAssetId} info={v.logoAssetId ? known[v.logoAssetId] : null} onChange={setAsset("logoAssetId")} disabled={disabled} companyId={companyId} error={errorAt(form, "logoAssetId")} />
           <AssetUpload id="brochure" kind="brochure" accept="application/pdf" label="Brochure" hint={ASSET_RULES.brochure.label} value={v.brochureAssetId} info={v.brochureAssetId ? known[v.brochureAssetId] : null} onChange={setAsset("brochureAssetId")} disabled={disabled} companyId={companyId} />
@@ -201,13 +214,13 @@ function CatalogueFields({
             {photos.length ? (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {photos.map((id, i) => (
-                  <li key={id} className="flex items-center gap-2 border border-line px-3 py-1.5 text-sm">
-                    <span className="min-w-0 flex-1 truncate">{known[id]?.name ?? `Photo ${i + 1}`}</span>
+                  <li key={id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-[3px] border border-line bg-mist/30 px-3 py-2 text-xs">
+                    <FileImage className="size-4 shrink-0 text-steel" aria-hidden="true" /><span className="min-w-0 flex-1 break-all">{known[id]?.name ?? `Photo ${i + 1}`}</span>
                     <a className="underline" href={`/api/assets/${id}`}>
                       View
                     </a>
                     {!disabled ? (
-                      <Button variant="ghost" size="sm" aria-label={`Remove photo ${i + 1}`} onClick={() => form.setValue("productPhotoAssetIds", photos.filter((p) => p !== id), { shouldDirty: true })}>
+                      <Button type="button" variant="ghost" size="sm" disabled={photoBusy} aria-label={`Remove photo ${i + 1}`} onClick={() => { if (!photoLock.current) form.setValue("productPhotoAssetIds", (form.getValues("productPhotoAssetIds") ?? []).filter((p) => p !== id), { shouldDirty: true }); }}>
                         <Trash aria-hidden />
                       </Button>
                     ) : null}
@@ -215,15 +228,15 @@ function CatalogueFields({
                 ))}
               </ul>
             ) : null}
-            {!disabled && photos.length < MAX_PRODUCT_PHOTOS ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 border border-ink/30 px-3 py-1.5 text-sm font-semibold hover:bg-mist">
-                <Plus className="size-4" aria-hidden /> {photoBusy ? "Uploading…" : "Add Photos"}
-                <input type="file" accept="image/png,image/jpeg" multiple className="sr-only" onChange={(e) => void addPhotos(e.target.files)} disabled={photoBusy} />
+            {!disabled && (photoBusy || photos.length < MAX_PRODUCT_PHOTOS) ? (
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-[3px] border border-line bg-white px-3 py-2 text-xs font-semibold hover:bg-mist">
+                {photoBusy ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />} {photoBusy ? `Uploading ${photoProgress}%` : "Add Photos"}
+                <input type="file" accept="image/png,image/jpeg" multiple className="sr-only" onChange={(e) => { const files = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ""; void addPhotos(files); }} disabled={photoBusy} />
               </label>
             ) : null}
             <p className="text-xs text-steel">Up to {MAX_PRODUCT_PHOTOS} · {ASSET_RULES.product_photo.label} each</p>
             {photoErr ? (
-              <p role="alert" className="text-xs font-semibold text-bad">
+              <p role="alert" className="whitespace-pre-line break-words text-xs font-semibold text-bad">
                 {photoErr}
               </p>
             ) : null}
@@ -231,15 +244,15 @@ function CatalogueFields({
         </section>
       </div>
 
-      <aside className="h-fit border border-line xl:sticky xl:top-4" aria-label="Completion">
-        <p className="border-b border-line bg-mist px-4 py-2 text-sm font-bold">
+      <aside className="h-fit min-w-0 overflow-hidden rounded-[4px] border border-line bg-white 2xl:sticky 2xl:top-20" aria-label="Completion">
+        <p className="border-b border-line bg-mist/40 px-4 py-3 text-sm font-semibold">
           Required {req.filter((r) => r.done).length}/{req.length}
         </p>
         <ul className="divide-y divide-line text-sm">
           {checklist.map((c) => (
-            <li key={c.label} className="flex items-center gap-2 px-4 py-2">
+            <li key={c.label} className="flex min-w-0 items-center gap-2 px-3 py-2.5 text-xs">
               <Check className={c.done ? "size-4 text-ok" : "size-4 text-line"} aria-hidden />
-              <span className="flex-1">{c.label}</span>
+              <span className="min-w-0 flex-1 break-words">{c.label}</span>
               {c.required && !c.done ? <Badge tone="warn">Required</Badge> : null}
               <span className="sr-only">{c.done ? "complete" : "incomplete"}</span>
             </li>
@@ -308,18 +321,18 @@ function DesignFields({
   const [known, setKnown] = React.useState(assets);
   const indoor = scheme === "indoor_bare";
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-5">
       <Alert tone="info" title="Refundable Security Deposit">
         {depositText} per stall, payable to the organizers before stall possession.
       </Alert>
-      <section className="space-y-3" aria-labelledby="fab-h">
+      <section className="min-w-0 space-y-3 rounded-[4px] border border-line bg-white p-4" aria-labelledby="fab-h">
         <SectionTitle id="fab-h">Fabricator</SectionTitle>
-        <fieldset className="flex flex-wrap gap-6">
+        <fieldset className="grid gap-2 sm:grid-cols-2">
           <legend className="sr-only">Fabricator</legend>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-w-0 items-center gap-2.5 rounded-[3px] border border-line px-3 py-2.5 text-sm has-[:checked]:border-hazard has-[:checked]:bg-hazard-soft/50">
             <input type="radio" value="self" className="accent-ink" {...form.register("fabricatorType")} /> Self
           </label>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-w-0 items-center gap-2.5 rounded-[3px] border border-line px-3 py-2.5 text-sm has-[:checked]:border-hazard has-[:checked]:bg-hazard-soft/50">
             <input type="radio" value="external" className="accent-ink" {...form.register("fabricatorType")} /> External Fabricator
           </label>
         </fieldset>
@@ -346,7 +359,7 @@ function DesignFields({
         ) : null}
       </section>
 
-      <section className="space-y-4" aria-labelledby="des-h">
+      <section className="min-w-0 space-y-4 rounded-[4px] border border-line bg-white p-4" aria-labelledby="des-h">
         <SectionTitle id="des-h">Stall Design</SectionTitle>
         <AssetUpload
           id="design-pdf"
@@ -365,7 +378,7 @@ function DesignFields({
           companyId={companyId}
           error={errorAt(form, "designPdfAssetId")}
         />
-        <div className="grid gap-4 sm:grid-cols-[200px_1fr]">
+        <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)]">
           <Field label="Maximum Height (ft)" htmlFor="height" required hint={indoor ? `Maximum ${indoorMaxHeightFeet} ft` : "Subject to organizer approval"} error={errorAt(form, "heightFeet")}>
             <Input id="height" inputMode="decimal" {...form.register("heightFeet")} />
           </Field>
@@ -375,9 +388,9 @@ function DesignFields({
         </div>
       </section>
 
-      <section className="space-y-3" aria-labelledby="decl-h">
+      <section className="min-w-0 space-y-3 rounded-[4px] border border-line bg-white p-4" aria-labelledby="decl-h">
         <SectionTitle id="decl-h">{terms.title}</SectionTitle>
-        <div className="max-h-72 overflow-y-auto whitespace-pre-line border border-line bg-mist/40 px-4 py-3 text-sm" tabIndex={0} aria-label="Declaration text">
+        <div className="max-h-72 overflow-y-auto overscroll-contain whitespace-pre-line break-words rounded-[3px] border border-line bg-mist/40 px-4 py-3 text-sm leading-relaxed" tabIndex={0} aria-label="Declaration text">
           {terms.body}
         </div>
         {admin ? (
@@ -426,12 +439,12 @@ const UNLOADING_LABELS: Record<(typeof UNLOADING_METHODS)[number], string> = { c
 export function MachineryForm({ view, mode }: { view: FrameView<MachineryData>; mode: Mode }) {
   return (
     <ModuleFrame view={view} mode={mode} notRequiredLabel="Not Required">
-      {(form) => <MachineryFields form={form} />}
+      {(form, { disabled }) => <MachineryFields form={form} disabled={disabled} />}
     </ModuleFrame>
   );
 }
 
-function MachineryFields({ form }: { form: UseFormReturn<MachineryData> }) {
+function MachineryFields({ form, disabled }: { form: UseFormReturn<MachineryData>; disabled: boolean }) {
   const { fields, append, remove } = useFieldArray({ control: form.control, name: "items" });
   const items = (useWatch({ control: form.control, name: "items" }) ?? []) as MachineryItem[];
   return (
@@ -443,9 +456,9 @@ function MachineryFields({ form }: { form: UseFormReturn<MachineryData> }) {
         const review = needsTechnicalReview({ placement: it.placement, height: Number(it.height) || null, dimensionUnit: it.dimensionUnit });
         const p = `items.${i}` as const;
         return (
-          <fieldset key={f.id} className="space-y-3 border border-line p-4">
-            <legend className="px-1 text-sm font-bold">Item {i + 1}</legend>
-            <div className="grid gap-3 sm:grid-cols-[2fr_1.4fr_90px_130px]">
+          <fieldset key={f.id} disabled={disabled} className="min-w-0 space-y-4 rounded-[4px] border border-line bg-white p-4">
+            <legend className="rounded-[3px] border border-line bg-mist px-3 py-1 text-xs font-semibold">Equipment {i + 1}</legend>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 2xl:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
               <Field label="Name / Model" htmlFor={`m${i}-name`} required error={errorAt(form, `${p}.name`)}>
                 <Input id={`m${i}-name`} {...form.register(`${p}.name`)} />
               </Field>
@@ -462,7 +475,7 @@ function MachineryFields({ form }: { form: UseFormReturn<MachineryData> }) {
                 </Select>
               </Field>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+            <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
               {(["length", "width", "height"] as const).map((d) => (
                 <Field key={d} label={d[0].toUpperCase() + d.slice(1)} htmlFor={`m${i}-${d}`} required error={errorAt(form, `${p}.${d}`)}>
                   <Input id={`m${i}-${d}`} inputMode="decimal" {...form.register(`${p}.${d}`)} />
@@ -491,7 +504,7 @@ function MachineryFields({ form }: { form: UseFormReturn<MachineryData> }) {
               </Field>
             </div>
             {review ? <Alert tone="warn">Indoor items taller than 3 m require organizer technical review.</Alert> : null}
-            <div className="grid gap-3 sm:grid-cols-4">
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
               <Field label="Expected Arrival Date" htmlFor={`m${i}-ad`} required error={errorAt(form, `${p}.arrivalDate`)}>
                 <Input id={`m${i}-ad`} type="date" {...form.register(`${p}.arrivalDate`)} />
               </Field>
@@ -520,14 +533,14 @@ function MachineryFields({ form }: { form: UseFormReturn<MachineryData> }) {
               </Field>
             </div>
             <div className="flex justify-end">
-              <Button variant="ghost" size="sm" onClick={() => remove(i)}>
+              <Button type="button" variant="ghost" size="sm" disabled={disabled} className="text-bad hover:bg-bad-soft hover:text-bad" onClick={() => remove(i)}>
                 <Trash aria-hidden /> Remove
               </Button>
             </div>
           </fieldset>
         );
       })}
-      <Button variant="outline" onClick={() => append({ ...EMPTY_ITEM })}>
+      <Button type="button" variant="outline" disabled={disabled} className="h-auto min-h-10 max-w-full whitespace-normal py-2" onClick={() => append({ ...EMPTY_ITEM })}>
         <Plus aria-hidden /> Add Machinery or Equipment
       </Button>
     </div>
