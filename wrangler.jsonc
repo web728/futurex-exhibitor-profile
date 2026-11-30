@@ -10,8 +10,11 @@
 
   "compatibility_flags": [
     "nodejs_compat",
+    "nodejs_compat_populate_process_env",
     "global_fetch_strictly_public"
   ],
+
+  "keep_vars": true,
 
   "assets": {
     "directory": ".open-next/assets",
@@ -31,5 +34,51 @@
 
   "observability": {
     "enabled": true
+  },
+
+  "vars": {
+    "NODE_ENV": "production",
+
+    "APP_URL": "https://futurex-exhibitor-profile.web-a75.workers.dev",
+
+    "AUTH_URL": "https://futurex-exhibitor-profile.web-a75.workers.dev",
+
+    "AUTH_TRUST_HOST": "true",
+
+    "EMAIL_PROVIDER": "smtp",
+
+    "EMAIL_FROM": "admin@futurextrade.com",
+
+    "EMAIL_FROM_NAME": "Futurex Exhibitor Connect",
+
+    "EMAIL_REPLY_TO": "admin@futurextrade.com",
+
+    "SMTP_HOST": "smtp.gmail.com",
+
+    "SMTP_PORT": "465",
+
+    "SMTP_SECURE": "true",
+
+    "SMTP_USER": "admin@futurextrade.com",
+
+    "STORAGE_PROVIDER": "s3",
+
+    "S3_ENDPOINT": "https://a75d5163cd84910abcbf7ef1e192be85.r2.cloudflarestorage.com",
+
+    "S3_BUCKET": "futurex-exhibitor-connect",
+
+    "S3_REGION": "auto",
+
+    "S3_FORCE_PATH_STYLE": "false",
+
+    "STORAGE_LOCAL_DIR": ".data/storage",
+
+    "MAIL_LOCAL_DIR": ".data/mail",
+
+    "WHATSAPP_PROVIDER": "disabled",
+
+    "OUTBOX_INLINE": "true",
+
+    "OUTBOX_POLL_SECONDS": "30"
   }
 }
