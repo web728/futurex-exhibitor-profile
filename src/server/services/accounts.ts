@@ -57,7 +57,10 @@ export interface AuthenticatedUser {
 
 export async function authenticate(emailRaw: string, password: string, ip = "unknown"): Promise<AuthenticatedUser> {
   const email = normalizeEmail(String(emailRaw ?? ""));
-  if (!isEmail(email) || typeof password !== "string" || password.length === 0 || password.length > 256) throw new LoginError("invalid");
+  if (!isEmail(email) || typeof password !== "string" || password.length === 0 || password.length > 256) {
+    console.warn("[auth:accounts] Invalid input");
+    throw new LoginError("invalid");
+  }
   try {
     await consumeRateLimit("login", `${email}|${ip}`, 10, 15 * 60);
     await consumeRateLimit("login-ip", ip, 50, 15 * 60);
@@ -67,12 +70,22 @@ export async function authenticate(emailRaw: string, password: string, ip = "unk
   }
   const user = await User.findOne({ email }).lean<UserDoc>();
   if (!user || user.status !== "active" || !user.passwordHash) {
+    console.warn("[auth:accounts] Account unavailable");
     await burnPasswordCheck(password);
     throw new LoginError("invalid");
   }
   if (user.lockedUntil && user.lockedUntil > new Date()) throw new LoginError("locked");
-  const ok = await verifyPassword(user.passwordHash, password);
+  let ok: boolean;
+  try {
+    ok = await verifyPassword(user.passwordHash, password);
+  } catch (error) {
+    console.error("[auth:accounts] Password verification failed", {
+      errorType: error instanceof Error ? error.name : "UnknownError",
+    });
+    throw error;
+  }
   if (!ok) {
+    console.warn("[auth:accounts] Password mismatch");
     const failed = user.failedLogins + 1;
     const lock = failed >= LOCK_AFTER_FAILURES;
     await User.updateOne(

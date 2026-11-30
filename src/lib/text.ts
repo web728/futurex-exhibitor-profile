@@ -5,7 +5,7 @@ export function wordCount(text: string | null | undefined): number {
   return t.split(/\s+/u).length;
 }
 
-export const FASCIA_MAX_CHARS = 30;
+export const FASCIA_MAX_CHARS = 60;
 export const FASCIA_ALLOWED = /^[A-Z0-9 &.,\-'()/+]*$/;
 
 /** Upper-case and collapse whitespace. */
