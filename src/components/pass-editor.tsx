@@ -1,4 +1,3 @@
-
 "use client";
 
 import {
@@ -297,6 +296,7 @@ export function PassEditor({
   const submitting = useRef(false);
   const completed = useRef(false);
   const conflict = useRef(false);
+  const [hasConflict, setHasConflict] = useState(false);
   const mounted = useRef(false);
 
   const [msg, setMsg] =
@@ -382,6 +382,7 @@ export function PassEditor({
 
             if (isConflict) {
               conflict.current = true;
+              setHasConflict(true);
             }
 
             setStatus("error");
@@ -985,7 +986,7 @@ export function PassEditor({
                 busy ||
                 status === "saving" ||
                 status === "saved" ||
-                conflict.current
+                hasConflict
               }
               onClick={() => void saveDraft()}
               className="h-auto min-h-10 w-full whitespace-normal px-3 py-2 text-xs sm:w-auto"
@@ -1001,7 +1002,7 @@ export function PassEditor({
             <Button
               type="submit"
               disabled={
-                busy || conflict.current
+                busy || hasConflict
               }
               aria-busy={busy}
               className="h-auto min-h-10 w-full whitespace-normal px-4 py-2.5 text-sm leading-snug sm:w-auto"

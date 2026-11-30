@@ -1,12 +1,26 @@
 
 import type { NextConfig } from "next";
 
-const isProd = process.env.NODE_ENV === "production";
+import {
+  initOpenNextCloudflareForDev,
+} from "@opennextjs/cloudflare";
+
+const isProd =
+  process.env.NODE_ENV === "production";
+
+// ==============================================
+// STORAGE ORIGIN
+// ==============================================
 
 function s3Origin(): string {
-  const endpoint = process.env.S3_ENDPOINT;
+  if (
+    process.env.STORAGE_PROVIDER !== "s3"
+  ) {
+    return "";
+  }
 
-  if (process.env.STORAGE_PROVIDER !== "s3") return "";
+  const endpoint =
+    process.env.S3_ENDPOINT;
 
   if (endpoint) {
     try {
@@ -16,36 +30,64 @@ function s3Origin(): string {
     }
   }
 
-  const bucket = process.env.S3_BUCKET;
-  const region = process.env.S3_REGION;
+  const bucket =
+    process.env.S3_BUCKET;
+
+  const region =
+    process.env.S3_REGION;
 
   return bucket && region
     ? `https://${bucket}.s3.${region}.amazonaws.com`
     : "";
 }
 
+const storageOrigin = s3Origin();
+
+// ==============================================
+// CONTENT SECURITY POLICY
+// ==============================================
+
 const csp = [
   "default-src 'self'",
-  // Next.js App Router injects inline bootstrap scripts.
-  `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"}`,
+
+  // Required by Next.js App Router bootstrap.
+  `script-src 'self' 'unsafe-inline'${
+    isProd ? "" : " 'unsafe-eval'"
+  }`,
+
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob: ${s3Origin()}`.trim(),
+
+  `img-src 'self' data: blob: ${storageOrigin}`.trim(),
+
   "font-src 'self' data:",
-  `connect-src 'self'${isProd ? "" : " ws: wss:"}`,
-  `media-src 'self' ${s3Origin()}`.trim(),
+
+  `connect-src 'self'${
+    isProd ? "" : " ws: wss:"
+  }`,
+
+  `media-src 'self' ${storageOrigin}`.trim(),
+
   "frame-src 'none'",
+
   "frame-ancestors 'none'",
+
   "object-src 'none'",
+
   "base-uri 'self'",
+
   "form-action 'self'",
 ].join("; ");
 
+// ==============================================
+// NEXT.JS CONFIGURATION
+// ==============================================
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+
   reactStrictMode: true,
 
-  // Keep packages that require Node.js APIs or filesystem access external.
-  // @node-rs/argon2 removed: password hashing now uses hash-wasm.
+  // Preserve Node-dependent server packages.
   serverExternalPackages: [
     "pdfkit",
     "exceljs",
@@ -56,23 +98,29 @@ const nextConfig: NextConfig = {
   ],
 
   async headers() {
-    const headers = [
+    const securityHeaders = [
       {
         key: "X-Content-Type-Options",
         value: "nosniff",
       },
+
       {
         key: "X-Frame-Options",
         value: "DENY",
       },
+
       {
         key: "Referrer-Policy",
-        value: "strict-origin-when-cross-origin",
+        value:
+          "strict-origin-when-cross-origin",
       },
+
       {
         key: "Permissions-Policy",
-        value: "camera=(), microphone=(), geolocation=(), payment=()",
+        value:
+          "camera=(), microphone=(), geolocation=(), payment=()",
       },
+
       {
         key: "Cross-Origin-Opener-Policy",
         value: "same-origin",
@@ -80,17 +128,34 @@ const nextConfig: NextConfig = {
     ];
 
     if (isProd) {
-      headers.push({
+      securityHeaders.push({
         key: "Strict-Transport-Security",
-        value: "max-age=31536000; includeSubDomains",
+        value:
+          "max-age=31536000; includeSubDomains",
       });
     }
 
+    const sensitiveHeaders = [
+      {
+        key: "Referrer-Policy",
+        value: "no-referrer",
+      },
+
+      {
+        key: "Cache-Control",
+        value:
+          "private, no-store, max-age=0",
+      },
+    ];
+
     return [
+      // Global security headers.
       {
         source: "/:path*",
-        headers,
+        headers: securityHeaders,
       },
+
+      // Application page CSP.
       {
         source: "/((?!api/).*)",
         headers: [
@@ -100,8 +165,47 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+
+      // Sensitive authentication routes.
+      {
+        source: "/invite/:token",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/reset-password/:token",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/account/:path*",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/admin/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store",
+          },
+        ],
+      },
+
+      {
+        source: "/portal/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store",
+          },
+        ],
+      },
     ];
   },
 };
 
 export default nextConfig;
+
+// Enable Cloudflare bindings during local development.
+initOpenNextCloudflareForDev();

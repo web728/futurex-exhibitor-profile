@@ -1,4 +1,3 @@
-
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -313,7 +312,7 @@ export async function NotificationsList({
                     aria-hidden="true"
                   />
 
-                  You're all caught up. New announcements,
+                  You&apos;re all caught up. New announcements,
                   reminders and account updates will
                   appear here.
                 </EmptyState>

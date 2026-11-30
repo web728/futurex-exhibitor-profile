@@ -31,3 +31,31 @@ coverage/
 
 # release artefacts
 /release/
+
+
+# Cloudflare build output
+.open-next/
+.wrangler/
+
+# Cloudflare local secrets
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Private local application data
+.data/
+
+# Local database backups
+backups/
+
+# Application build output
+.next/
+out/
+
+# Dependencies
+node_modules/   

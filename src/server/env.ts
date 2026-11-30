@@ -1,14 +1,20 @@
 
 import "server-only";
+
 import { z } from "zod";
 
 const schema = z.object({
   NODE_ENV: z
-    .enum(["development", "production", "test"])
+    .enum([
+      "development",
+      "production",
+      "test",
+    ])
     .default("development"),
 
   MONGODB_URI: z
     .string()
+    .trim()
     .min(1, "MONGODB_URI is required"),
 
   APP_URL: z
@@ -28,9 +34,13 @@ const schema = z.object({
     .default(".data/storage"),
 
   S3_ENDPOINT: z.string().optional(),
+
   S3_REGION: z.string().optional(),
+
   S3_BUCKET: z.string().optional(),
+
   S3_ACCESS_KEY_ID: z.string().optional(),
+
   S3_SECRET_ACCESS_KEY: z.string().optional(),
 
   S3_FORCE_PATH_STYLE: z
@@ -42,14 +52,18 @@ const schema = z.object({
     .enum(["local", "smtp"])
     .default("local"),
 
-  // SMTP configuration
   SMTP_HOST: z
     .string()
+    .trim()
+    .min(1)
     .default("smtp.gmail.com"),
 
   SMTP_PORT: z
     .string()
-    .regex(/^\d+$/, "SMTP_PORT must be a number")
+    .regex(
+      /^\d+$/,
+      "SMTP_PORT must be a number",
+    )
     .default("465"),
 
   SMTP_SECURE: z
@@ -57,6 +71,7 @@ const schema = z.object({
     .default("true"),
 
   SMTP_USER: z.string().optional(),
+
   SMTP_PASS: z.string().optional(),
 
   EMAIL_FROM: z.string().optional(),
@@ -73,7 +88,11 @@ const schema = z.object({
 
   // WhatsApp configuration
   WHATSAPP_PROVIDER: z
-    .enum(["local", "aisense", "disabled"])
+    .enum([
+      "local",
+      "aisense",
+      "disabled",
+    ])
     .default("local"),
 
   // Outbox configuration
@@ -86,79 +105,162 @@ export type Env = z.infer<typeof schema>;
 
 let cached: Env | null = null;
 
+// ==============================================
+// STORAGE VALIDATION
+// ==============================================
+
+function validateStorage(config: Env) {
+  if (
+    config.STORAGE_PROVIDER !== "s3"
+  ) {
+    return;
+  }
+
+  if (
+    !config.S3_BUCKET?.trim() ||
+    !config.S3_REGION?.trim()
+  ) {
+    throw new Error(
+      "S3_BUCKET and S3_REGION are required for S3 storage.",
+    );
+  }
+
+  if (config.S3_ENDPOINT) {
+    let endpoint: URL;
+
+    try {
+      endpoint = new URL(
+        config.S3_ENDPOINT,
+      );
+    } catch {
+      throw new Error(
+        "S3_ENDPOINT must be a valid URL.",
+      );
+    }
+
+    if (
+      config.NODE_ENV === "production" &&
+      endpoint.protocol !== "https:"
+    ) {
+      throw new Error(
+        "S3_ENDPOINT must use HTTPS in production.",
+      );
+    }
+
+    if (
+      !config.S3_ACCESS_KEY_ID?.trim() ||
+      !config.S3_SECRET_ACCESS_KEY?.trim()
+    ) {
+      throw new Error(
+        "S3 access credentials are required for a custom storage endpoint.",
+      );
+    }
+  }
+}
+
+// ==============================================
+// SMTP VALIDATION
+// ==============================================
+
+function validateEmail(config: Env) {
+  if (
+    config.EMAIL_PROVIDER !== "smtp"
+  ) {
+    return;
+  }
+
+  if (
+    !config.SMTP_HOST?.trim() ||
+    !config.SMTP_USER?.trim() ||
+    !config.SMTP_PASS?.trim() ||
+    !config.EMAIL_FROM?.trim()
+  ) {
+    throw new Error(
+      "SMTP_HOST, SMTP_USER, SMTP_PASS and EMAIL_FROM are required for SMTP email delivery.",
+    );
+  }
+
+  const port = Number(config.SMTP_PORT);
+
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new Error(
+      "SMTP_PORT must be between 1 and 65535.",
+    );
+  }
+
+  if (
+    port === 465 &&
+    config.SMTP_SECURE !== "true"
+  ) {
+    throw new Error(
+      "SMTP_SECURE must be true for port 465.",
+    );
+  }
+
+  if (
+    port === 587 &&
+    config.SMTP_SECURE !== "false"
+  ) {
+    throw new Error(
+      "SMTP_SECURE must be false for port 587 with STARTTLS.",
+    );
+  }
+}
+
+// ==============================================
+// ENVIRONMENT ACCESS
+// ==============================================
+
 export function env(): Env {
   if (cached) return cached;
 
-  const parsed = schema.safeParse(process.env);
+  const parsed = schema.safeParse(
+    process.env,
+  );
 
   if (!parsed.success) {
-    const msg = parsed.error.issues
+    const message = parsed.error.issues
       .map(
-        (i) =>
-          `${i.path.join(".")}: ${i.message}`,
+        (issue) =>
+          `${issue.path.join(".")}: ${issue.message}`,
       )
       .join("; ");
 
     throw new Error(
-      `Invalid environment configuration: ${msg}`,
+      `Invalid environment configuration: ${message}`,
     );
   }
 
-  const e = parsed.data;
+  const config = parsed.data;
 
-  // Production security validation
-  if (e.NODE_ENV === "production") {
-    if (
-      !e.AUTH_SECRET ||
-      e.AUTH_SECRET.length < 32
-    ) {
-      throw new Error(
-        "AUTH_SECRET must be set (≥32 chars) in production",
-      );
-    }
-
-    if (
-      e.STORAGE_PROVIDER === "s3" &&
-      !(e.S3_BUCKET && e.S3_REGION)
-    ) {
-      throw new Error(
-        "S3_BUCKET and S3_REGION are required for s3 storage",
-      );
-    }
+  if (
+    config.NODE_ENV === "production" &&
+    (
+      !config.AUTH_SECRET ||
+      config.AUTH_SECRET.length < 32
+    )
+  ) {
+    throw new Error(
+      "AUTH_SECRET must contain at least 32 characters in production.",
+    );
   }
 
-  // Validate SMTP in all environments
-  if (e.EMAIL_PROVIDER === "smtp") {
-    if (
-      !e.SMTP_HOST?.trim() ||
-      !e.SMTP_USER?.trim() ||
-      !e.SMTP_PASS?.trim() ||
-      !e.EMAIL_FROM?.trim()
-    ) {
-      throw new Error(
-        "SMTP_HOST, SMTP_USER, SMTP_PASS and EMAIL_FROM are required for SMTP email delivery",
-      );
-    }
+  validateStorage(config);
 
-    const port = Number(e.SMTP_PORT);
+  validateEmail(config);
 
-    if (
-      !Number.isInteger(port) ||
-      port < 1 ||
-      port > 65535
-    ) {
-      throw new Error(
-        "SMTP_PORT must be between 1 and 65535",
-      );
-    }
-  }
+  cached = config;
 
-  cached = e;
-
-  return e;
+  return config;
 }
 
-/** For tests that change env between files. */
+/**
+ * Reset environment cache for isolated tests.
+ */
 export function resetEnvCache() {
   cached = null;
 }

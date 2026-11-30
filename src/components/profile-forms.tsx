@@ -29,25 +29,28 @@ export function ProfileForm({ initial, version, companyId }: { initial: ProfileI
   const err = (p: string) => (getPath(form.formState.errors, p) as { message?: string } | undefined)?.message;
 
   const saving = React.useRef(false);
-  const onSubmit = form.handleSubmit(async (values) => {
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (saving.current) return;
     saving.current = true;
     setMsg(null);
     try {
-      const res = await updateProfileAction({ ...values, companyId, expectedVersion: version });
-      if (res.ok) {
-        setMsg({ tone: "ok", text: res.message ?? "Saved." });
-        router.refresh();
-      } else {
-        for (const f of res.fieldErrors ?? []) form.setError(f.path as never, { message: f.message });
-        setMsg({ tone: "bad", text: res.error });
-      }
+      await form.handleSubmit(async (values) => {
+        const res = await updateProfileAction({ ...values, companyId, expectedVersion: version });
+        if (res.ok) {
+          setMsg({ tone: "ok", text: res.message ?? "Saved." });
+          router.refresh();
+        } else {
+          for (const f of res.fieldErrors ?? []) form.setError(f.path as never, { message: f.message });
+          setMsg({ tone: "bad", text: res.error });
+        }
+      })(event);
     } catch {
       setMsg({ tone: "bad", text: "Unable to save profile. Check your connection and try again." });
     } finally {
       saving.current = false;
     }
-  });
+  }
 
   const addr = (prefix: "address" | "billingAddress") => (
     <div className={gridClass}>

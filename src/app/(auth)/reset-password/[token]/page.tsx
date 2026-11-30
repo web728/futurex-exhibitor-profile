@@ -33,7 +33,6 @@ export default async function ResetPage({
       subtitle="Choose a new password to regain access to your account."
     >
       <div className="min-w-0 space-y-3.5">
-
         {/* Compact security information */}
         <div className="flex items-start gap-2.5 rounded-[3px] border border-line bg-mist/40 px-3 py-2.5">
           <ShieldCheck
@@ -43,7 +42,7 @@ export default async function ResetPage({
 
           <p className="min-w-0 text-xs leading-relaxed text-steel">
             Choose a strong password that you
-            haven't used for other accounts.
+            haven&apos;t used for other accounts.
           </p>
         </div>
 

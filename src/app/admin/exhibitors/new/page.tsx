@@ -45,6 +45,7 @@ export default async function NewExhibitorPage() {
 
   return (
     <div className="min-w-0">
+      {/* Page header */}
       <PageHeader
         eyebrow="Exhibitors"
         title="Add Exhibitors"
@@ -252,13 +253,14 @@ export default async function NewExhibitorPage() {
 
                 <p className="mt-2 pl-8 text-xs leading-relaxed text-steel">
                   Send an account activation link
-                  to the exhibitor's login email.
+                  to the registered exhibitor email address.
                 </p>
               </div>
 
               {/* Submit action */}
               <div className="border-t border-line pt-5">
                 <SubmitButton
+                  pendingText="Creating Account…"
                   className={cn(
                     "h-auto min-h-11 w-full",
                     "whitespace-normal px-4 py-2.5",
