@@ -2,7 +2,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
 
-  "name": "futurex-exhibitor-connect",
+  "name": "futurex-exhibitor-profile",
 
   "main": ".open-next/worker.js",
 
@@ -21,7 +21,7 @@
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "futurex-exhibitor-connect"
+      "service": "futurex-exhibitor-profile"
     }
   ],
 
