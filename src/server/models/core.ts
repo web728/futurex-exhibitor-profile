@@ -97,9 +97,10 @@ export interface EventConfigDoc {
   eventId: Types.ObjectId;
   version: number;
   gstBps: number;
-  power: { singlePhasePaisePerKw: number; threePhasePaisePerKw: number };
+  power: { singlePhasePaisePerKw: number; threePhasePaisePerKw: number; singlePhaseCentsPerKw?: number | null; threePhaseCentsPerKw?: number | null };
   shellBands: ShellBand[];
   depositPaise: number;
+  depositCents?: number | null;
   indoorMaxHeightFeet: number;
   outdoorMaxHeightFeet: number | null;
   deadlines: Record<ModuleKey, Date | null>;
@@ -133,6 +134,8 @@ const eventConfigSchema = new Schema<EventConfigDoc>(
     power: {
       singlePhasePaisePerKw: { type: Number, required: true, min: 0 },
       threePhasePaisePerKw: { type: Number, required: true, min: 0 },
+      singlePhaseCentsPerKw: { type: Number, min: 0, default: null },
+      threePhaseCentsPerKw: { type: Number, min: 0, default: null },
     },
     shellBands: [
       new Schema<ShellBand>(
@@ -150,6 +153,7 @@ const eventConfigSchema = new Schema<EventConfigDoc>(
       ),
     ],
     depositPaise: { type: Number, required: true },
+    depositCents: { type: Number, min: 0, default: null },
     indoorMaxHeightFeet: { type: Number, required: true },
     outdoorMaxHeightFeet: { type: Number, default: null },
     deadlines: new Schema(deadlinesDef, { _id: false }),

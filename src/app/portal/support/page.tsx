@@ -3,17 +3,18 @@ import { requireExhibitorPage } from "@/server/session";
 import { getConfig, getCurrentEvent } from "@/server/services/event";
 import { Card, CardBody, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { renderTerms } from "@/server/defaults";
-import { formatINR } from "@/lib/money";
+import { currencyForCountry, depositLabel } from "@/lib/currency";
+import { getBundleForActor } from "@/server/services/profile";
 
 export const metadata: Metadata = { title: "Help and Support" };
 export const dynamic = "force-dynamic";
 
 export default async function SupportPage() {
   const actor = await requireExhibitorPage();
-  const [config, event] = await Promise.all([getConfig(actor.eventId), getCurrentEvent()]);
+  const [config, event, bundle] = await Promise.all([getConfig(actor.eventId), getCurrentEvent(), getBundleForActor(actor)]);
   const contacts = config.contacts.filter((c) => c.published && c.verified);
   const faq = config.faq.filter((f) => f.published);
-  const vars = { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: formatINR(config.depositPaise) };
+  const vars = { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: depositLabel(config, currencyForCountry(bundle.company.country)) };
   return (
     <>
       <PageHeader title="Help and Support" />

@@ -28,15 +28,21 @@ async function applyUpdate(actor: Actor, expectedVersion: number, set: Record<st
 const rupees = z
   .string()
   .trim()
-  .regex(/^\d{1,8}(\.\d{1,2})?$/, { error: "Enter an amount in rupees (max 2 decimals)" });
+  .regex(/^\d{1,8}(\.\d{1,2})?$/, { error: "Enter an amount (max 2 decimals)" });
 
-export async function updateRates(actor: Actor, expectedVersion: number, input: { gstPercent: string; singlePhase: string; threePhase: string; deposit: string; indoorMaxHeightFeet: string; maxLimitedAdmins: string }) {
+const optionalUsd = z.union([rupees, z.literal("")]).optional();
+const usdMinor = (value: string) => value === "" ? null : rupeesToPaise(value);
+
+export async function updateRates(actor: Actor, expectedVersion: number, input: { gstPercent: string; singlePhase: string; threePhase: string; deposit: string; singlePhaseUSD?: string; threePhaseUSD?: string; depositUSD?: string; indoorMaxHeightFeet: string; maxLimitedAdmins: string }) {
   const s = z
     .object({
       gstPercent: z.string().trim().regex(/^\d{1,2}(\.\d{1,2})?$/, { error: "GST % like 18 or 18.5" }),
       singlePhase: rupees,
       threePhase: rupees,
       deposit: rupees,
+      singlePhaseUSD: optionalUsd,
+      threePhaseUSD: optionalUsd,
+      depositUSD: optionalUsd,
       indoorMaxHeightFeet: z.string().trim().regex(/^\d{1,2}(\.\d)?$/, { error: "Height in feet" }),
       maxLimitedAdmins: z.string().trim().regex(/^\d{1,2}$/, { error: "Whole number" }),
     })
@@ -51,6 +57,9 @@ export async function updateRates(actor: Actor, expectedVersion: number, input: 
       "power.singlePhasePaisePerKw": rupeesToPaise(s.data.singlePhase),
       "power.threePhasePaisePerKw": rupeesToPaise(s.data.threePhase),
       depositPaise: rupeesToPaise(s.data.deposit),
+      ...(s.data.singlePhaseUSD !== undefined ? { "power.singlePhaseCentsPerKw": usdMinor(s.data.singlePhaseUSD) } : {}),
+      ...(s.data.threePhaseUSD !== undefined ? { "power.threePhaseCentsPerKw": usdMinor(s.data.threePhaseUSD) } : {}),
+      ...(s.data.depositUSD !== undefined ? { depositCents: usdMinor(s.data.depositUSD) } : {}),
       indoorMaxHeightFeet: Number(s.data.indoorMaxHeightFeet),
       maxLimitedAdmins: Number(s.data.maxLimitedAdmins),
     },
@@ -190,15 +199,16 @@ const itemSchema = z.object({
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(400).default(""),
   priceINR: rupees,
+  priceUSD: optionalUsd,
   enabled: z.boolean(),
 });
 
-export async function saveCatalogueItem(actor: Actor, input: { id?: string; name: string; description: string; priceINR: string; enabled: boolean }) {
+export async function saveCatalogueItem(actor: Actor, input: { id?: string; name: string; description: string; priceINR: string; priceUSD?: string; enabled: boolean }) {
   assertSuperAdmin(actor);
   const s = itemSchema.safeParse(input);
   if (!s.success) throw invalid(issues(s.error));
   const eventId = oid(actor.eventId);
-  const data = { name: s.data.name, description: s.data.description, unitPricePaise: rupeesToPaise(s.data.priceINR), enabled: s.data.enabled };
+  const data = { name: s.data.name, description: s.data.description, unitPricePaise: rupeesToPaise(s.data.priceINR), ...(s.data.priceUSD !== undefined ? { unitPriceCents: usdMinor(s.data.priceUSD) } : {}), enabled: s.data.enabled };
   if (input.id) {
     const r = await CatalogueItem.updateOne({ _id: oid(input.id), eventId }, { $set: data });
     if (r.matchedCount !== 1) throw notFound();

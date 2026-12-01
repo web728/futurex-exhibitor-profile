@@ -25,6 +25,7 @@ import {
 import { MODULE_KEYS, MODULE_LABELS, PASS_TYPE_LABELS, REPRESENTATION_LABELS, SCHEME_LABELS, STATUS_LABELS, type ModuleKey } from "@/lib/constants";
 import { badgeCap, centisToKwString, fasciaNonSpaceLengthSafe, type FurnitureTotals, type PowerTotals } from "./helpers";
 import { formatIST } from "@/lib/dates";
+import { snapshotCurrency } from "@/lib/currency";
 import { paiseToFixed } from "@/lib/money";
 import { parseDraft, type BadgesData, type CatalogueData, type DesignData, type MachineryData, type PassDraft, type PossessionData } from "@/lib/schemas";
 import type { TableColumn } from "@/server/pdf/kit";
@@ -292,7 +293,7 @@ export const REPORTS: ReportDefinition[] = [
     landscape: true,
     companyScoped: true,
     build: (d) => {
-      const totalsByItem = new Map<string, { name: string; qty: number; amount: number; unit: number }>();
+      const totalsByItem = new Map<string, { name: string; qty: number; amount: number; unit: number; currency: string }>();
       const orders: ReportSection["rows"] = [];
       const companyTotals: ReportSection["rows"] = [];
       for (const c of d.companies) {
@@ -300,30 +301,31 @@ export const REPORTS: ReportDefinition[] = [
         const t = s?.totals as unknown as FurnitureTotals | undefined;
         if (s && (s.status === "submitted" || s.status === "approved") && t) {
           for (const l of t.lines) {
-            const k = `${l.itemId}|${l.unitPricePaise}`;
-            const cur = totalsByItem.get(k) ?? { name: l.name, qty: 0, amount: 0, unit: l.unitPricePaise };
+            const currency = snapshotCurrency(s.totals?.currency);
+            const k = `${currency}|${l.itemId}|${l.unitPricePaise}`;
+            const cur = totalsByItem.get(k) ?? { name: l.name, qty: 0, amount: 0, unit: l.unitPricePaise, currency };
             cur.qty += l.qty;
             cur.amount += l.lineTotalPaise;
             totalsByItem.set(k, cur);
-            orders.push({ ...companyCells(d, c), item: l.name, qty: l.qty, unit: money(l.unitPricePaise), line: money(l.lineTotalPaise), rev: s.revision });
+            orders.push({ ...companyCells(d, c), item: l.name, currency, qty: l.qty, unit: money(l.unitPricePaise), line: money(l.lineTotalPaise), rev: s.revision });
           }
         }
-        companyTotals.push({ ...companyCells(d, c), status: statusLabel(d, c, "furniture"), subtotal: money(t?.subtotalPaise), gst: money(t?.gstPaise), total: money(t?.totalPaise), rev: s?.revision ?? 0, submitted: formatIST(s?.submittedAt) });
+        companyTotals.push({ ...companyCells(d, c), status: statusLabel(d, c, "furniture"), currency: t ? snapshotCurrency(s?.totals?.currency) : "", subtotal: money(t?.subtotalPaise), gst: money(t?.gstPaise), total: money(t?.totalPaise), rev: s?.revision ?? 0, submitted: formatIST(s?.submittedAt) });
       }
       return [
         {
           title: "Procurement totals (all included companies)",
-          columns: [{ key: "item", header: "Item", width: 3 }, { key: "unit", header: "Unit price (INR)", width: 1.2, align: "right" }, { key: "qty", header: "Total qty", width: 1, align: "right" }, { key: "amount", header: "Amount excl. GST (INR)", width: 1.5, align: "right" }],
-          rows: [...totalsByItem.values()].map((v) => ({ item: v.name, unit: money(v.unit), qty: v.qty, amount: money(v.amount) })),
+          columns: [{ key: "currency", header: "Currency", width: 0.8 }, { key: "item", header: "Item", width: 3 }, { key: "unit", header: "Unit price", width: 1.2, align: "right" }, { key: "qty", header: "Total qty", width: 1, align: "right" }, { key: "amount", header: "Amount excl. GST", width: 1.5, align: "right" }],
+          rows: [...totalsByItem.values()].map((v) => ({ item: v.name, currency: v.currency, unit: money(v.unit), qty: v.qty, amount: money(v.amount) })),
         },
         {
           title: "Company orders",
-          columns: [...companyCols, { key: "item", header: "Item", width: 2 }, { key: "qty", header: "Qty", width: 0.5, align: "right" }, { key: "unit", header: "Unit (INR)", width: 0.9, align: "right" }, { key: "line", header: "Line total (INR)", width: 1, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }],
+          columns: [...companyCols, { key: "currency", header: "Currency", width: 0.8 }, { key: "item", header: "Item", width: 2 }, { key: "qty", header: "Qty", width: 0.5, align: "right" }, { key: "unit", header: "Unit", width: 0.9, align: "right" }, { key: "line", header: "Line total", width: 1, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }],
           rows: orders,
         },
         {
           title: "Company totals",
-          columns: [...companyCols, { key: "status", header: "Status", width: 1 }, { key: "subtotal", header: "Subtotal", width: 0.9, align: "right" }, { key: "gst", header: "GST", width: 0.8, align: "right" }, { key: "total", header: "Total", width: 0.9, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }, { key: "submitted", header: "Submitted", width: 1.4 }],
+          columns: [...companyCols, { key: "currency", header: "Currency", width: 0.8 }, { key: "status", header: "Status", width: 1 }, { key: "subtotal", header: "Subtotal", width: 0.9, align: "right" }, { key: "gst", header: "GST", width: 0.8, align: "right" }, { key: "total", header: "Total", width: 0.9, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }, { key: "submitted", header: "Submitted", width: 1.4 }],
           rows: companyTotals,
         },
       ];
@@ -336,7 +338,8 @@ export const REPORTS: ReportDefinition[] = [
     landscape: true,
     companyScoped: true,
     build: (d) => {
-      const sum = { sb: 0, ss: 0, tb: 0, ts: 0, sub: 0, gst: 0, tot: 0 };
+      const sum = { sb: 0, ss: 0, tb: 0, ts: 0 };
+      const amounts = { INR: { sub: 0, gst: 0, tot: 0 }, USD: { sub: 0, gst: 0, tot: 0 } };
       const rows = d.companies.map((c) => {
         const s = sub(d, c, "power");
         const t = s?.totals as unknown as PowerTotals | undefined;
@@ -346,9 +349,10 @@ export const REPORTS: ReportDefinition[] = [
           sum.ss += t!.single.showCentiKw;
           sum.tb += t!.three.buildupCentiKw;
           sum.ts += t!.three.showCentiKw;
-          sum.sub += t!.subtotalPaise;
-          sum.gst += t!.gstPaise;
-          sum.tot += t!.totalPaise;
+          const a = amounts[snapshotCurrency(s?.totals?.currency)];
+          a.sub += t!.subtotalPaise;
+          a.gst += t!.gstPaise;
+          a.tot += t!.totalPaise;
         }
         return {
           ...companyCells(d, c),
@@ -359,6 +363,7 @@ export const REPORTS: ReportDefinition[] = [
           tb: counted ? centisToKwString(t!.three.buildupCentiKw) : "",
           ts: counted ? centisToKwString(t!.three.showCentiKw) : "",
           tt: counted ? centisToKwString(t!.three.totalCentiKw) : "",
+          currency: counted ? snapshotCurrency(s?.totals?.currency) : "",
           subtotal: counted ? money(t!.subtotalPaise) : "",
           gst: counted ? money(t!.gstPaise) : "",
           total: counted ? money(t!.totalPaise) : "",
@@ -378,6 +383,7 @@ export const REPORTS: ReportDefinition[] = [
             { key: "tb", header: "3-ph build-up", width: 0.7, align: "right" },
             { key: "ts", header: "3-ph show", width: 0.7, align: "right" },
             { key: "tt", header: "3-ph total", width: 0.7, align: "right" },
+            { key: "currency", header: "Currency", width: 0.8 },
             { key: "subtotal", header: "Subtotal", width: 0.9, align: "right" },
             { key: "gst", header: "GST", width: 0.8, align: "right" },
             { key: "total", header: "Total", width: 0.9, align: "right" },
@@ -392,7 +398,7 @@ export const REPORTS: ReportDefinition[] = [
           rows: [
             { phase: "Single phase", buildup: centisToKwString(sum.sb), show: centisToKwString(sum.ss) },
             { phase: "Three phase", buildup: centisToKwString(sum.tb), show: centisToKwString(sum.ts) },
-            { phase: `Amount (INR): subtotal ${money(sum.sub)}, GST ${money(sum.gst)}, total ${money(sum.tot)}`, buildup: "", show: "" },
+            ...Object.entries(amounts).map(([currency, a]) => ({ phase: `Amount (${currency}): subtotal ${money(a.sub)}, GST ${money(a.gst)}, total ${money(a.tot)}`, buildup: "", show: "" })),
           ],
         },
       ];

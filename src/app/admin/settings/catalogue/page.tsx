@@ -266,6 +266,9 @@ export default async function CatalogueSettings() {
                                 />
                               </Field>
 
+                              <Field label="Unit Price (USD, excl. GST)" htmlFor={`usd-${index}`}>
+                                <Input id={`usd-${index}`} name="priceUSD" inputMode="decimal" defaultValue={item.unitPriceCents == null ? "" : paiseToFixed(item.unitPriceCents)} placeholder="Not configured" />
+                              </Field>
                               <Field
                                 label="Description"
                                 htmlFor={`d-${index}`}
@@ -432,6 +435,9 @@ export default async function CatalogueSettings() {
                     />
                   </Field>
 
+                  <Field label="Unit Price (USD, excl. GST)" htmlFor="new-usd">
+                    <Input id="new-usd" name="priceUSD" inputMode="decimal" placeholder="Not configured" />
+                  </Field>
                   <Field
                     label="Description"
                     htmlFor="new-desc"

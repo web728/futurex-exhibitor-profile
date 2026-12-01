@@ -3,6 +3,7 @@ import { requireExhibitorPage } from "@/server/session";
 import { getBundleForActor } from "@/server/services/profile";
 import { Card, CardBody, CardHeader, KeyValue, PageHeader } from "@/components/ui";
 import { CommunicationPreference, ProfileForm } from "@/components/profile-forms";
+import { currencyForCountry } from "@/lib/currency";
 import { toProfileInput } from "@/lib/profile-input";
 
 export const metadata: Metadata = { title: "Company Profile" };
@@ -25,7 +26,7 @@ export default async function ProfilePage() {
           <Card>
             <CardHeader title="Account" />
             <CardBody>
-              <KeyValue items={[["Login Email", c.accountEmail]]} />
+              <KeyValue items={[["Login Email", c.accountEmail], ["Billing Currency", currencyForCountry(c.country)]]} />
             </CardBody>
           </Card>
           <Card>

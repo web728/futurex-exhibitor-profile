@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, CalendarClock, Clock3, History } from "lucide-react";
 import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, Table, Td, Th } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
+import { formatMoney, snapshotCurrency } from "@/lib/currency";
 import { formatIST } from "@/lib/dates";
 import { MODULE_LABELS, type ModuleKey } from "@/lib/constants";
 import type { ModuleView } from "@/server/services/modules";
@@ -49,6 +50,13 @@ export function ModuleChrome({ view, description, revisions, children, audience,
         {openFlags.length ? <Alert tone="warn" title={`Needs Attention (${openFlags.length})`}><ul className="list-disc space-y-1 pl-4 text-sm leading-relaxed">{openFlags.map((flag, index) => <li key={index} className="break-words">{flag.message}</li>)}</ul></Alert> : null}
       </div> : null}
 
+      {typeof view.totals?.totalPaise === "number" && (view.module === "furniture" || view.module === "power") ? (
+        <div className="mb-4 border border-line bg-mist p-3 text-sm">
+          <p className="font-semibold">Last submitted total · Revision {view.revision}</p>
+          <p className="mt-1 tabular">{formatMoney(view.totals.totalPaise, snapshotCurrency(view.totals.currency))} ({snapshotCurrency(view.totals.currency)})</p>
+          <p className="mt-1 text-xs text-steel">Saved amount is unchanged. The form below uses current rates for future submissions.</p>
+        </div>
+      ) : null}
       {view.applicability === "applicable" ? <div className="min-w-0">{children}</div> : null}
 
       {revisions.length ? <Card className="mt-6 min-w-0 overflow-hidden sm:mt-8">

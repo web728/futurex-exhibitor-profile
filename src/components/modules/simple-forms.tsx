@@ -8,7 +8,7 @@ import { Badge, Button, Field, Input, Table, Td, Th } from "@/components/ui";
 import { ModuleFrame, errorAt, type FrameView } from "./module-frame";
 import { FASCIA_MAX_CHARS, fasciaNonSpaceLength, normalizeFascia } from "@/lib/text";
 import { computeFurnitureTotals, computePowerTotals } from "@/lib/calc";
-import { formatINR } from "@/lib/money";
+import { formatMoney, type Currency } from "@/lib/currency";
 import type { BadgesData, FasciaData, FurnitureData, PossessionData, PowerData } from "@/lib/schemas";
 
 type Mode = "exhibitor" | "admin";
@@ -59,28 +59,28 @@ export interface CatalogueEntry {
   id: string;
   name: string;
   description: string;
-  unitPricePaise: number;
+  unitPricePaise: number | null;
   enabled: boolean;
   image: string;
   imageCredit: string;
 }
 
-export function FurnitureForm({ view, mode, catalogue, gstBps }: { view: FrameView<FurnitureData>; mode: Mode; catalogue: CatalogueEntry[]; gstBps: number }) {
+export function FurnitureForm({ view, mode, catalogue, gstBps, currency = "INR" }: { view: FrameView<FurnitureData>; mode: Mode; catalogue: CatalogueEntry[]; gstBps: number; currency?: Currency }) {
   // Show every enabled item (and any disabled item already in the draft) with a quantity box.
   const existing = new Map(view.data.lines.map((l) => [l.itemId, l.qty]));
   const items = catalogue.filter((c) => c.enabled || existing.has(c.id));
   const data: FurnitureData = { lines: items.map((c) => ({ itemId: c.id, qty: existing.get(c.id) ?? 0 })) };
   return (
     <ModuleFrame view={{ ...view, data }} mode={mode}>
-      {(form) => <FurnitureFields form={form} items={items} gstBps={gstBps} />}
+      {(form) => <FurnitureFields form={form} items={items} gstBps={gstBps} currency={currency} />}
     </ModuleFrame>
   );
 }
 
-function FurnitureFields({ form, items, gstBps }: { form: UseFormReturn<FurnitureData>; items: CatalogueEntry[]; gstBps: number }) {
+function FurnitureFields({ form, items, gstBps, currency }: { form: UseFormReturn<FurnitureData>; items: CatalogueEntry[]; gstBps: number; currency: Currency }) {
   const lines = useWatch({ control: form.control, name: "lines" }) ?? [];
   const totals = computeFurnitureTotals(
-    items.map((it, i) => ({ itemId: it.id, name: it.name, unitPricePaise: it.unitPricePaise, qty: Number.isInteger(Number(lines[i]?.qty)) ? Number(lines[i]?.qty) : 0 })),
+    items.map((it, i) => ({ itemId: it.id, name: it.name, unitPricePaise: it.unitPricePaise ?? 0, qty: Number.isInteger(Number(lines[i]?.qty)) ? Number(lines[i]?.qty) : 0 })),
     gstBps,
   );
   const representative = items.some((i) => i.image.startsWith("/furniture/"));
@@ -101,7 +101,7 @@ function FurnitureFields({ form, items, gstBps }: { form: UseFormReturn<Furnitur
               <p className="font-semibold leading-tight">{it.name}</p>
               {it.description ? <p className="text-xs text-steel">{it.description}</p> : null}
               <p className="mt-1 text-sm font-semibold tabular">
-                {formatINR(it.unitPricePaise)} <span className="text-xs font-normal text-steel">+ GST</span>
+                {it.unitPricePaise === null ? "USD rate not configured" : formatMoney(it.unitPricePaise, currency)} <span className="text-xs font-normal text-steel">+ GST</span>
               </p>
               {!it.enabled ? <Badge tone="warn">Unavailable</Badge> : null}
               <input type="hidden" {...form.register(`lines.${i}.itemId` as const)} />
@@ -125,26 +125,26 @@ function FurnitureFields({ form, items, gstBps }: { form: UseFormReturn<Furnitur
         ))}
       </ul>
       {representative ? <p className="text-xs text-steel">Images are representative.</p> : null}
-      <TotalsBox subtotal={totals.subtotalPaise} gst={totals.gstPaise} total={totals.totalPaise} gstBps={gstBps} note={PRO_FORMA_NOTE} />
+      {items.some((it, i) => it.unitPricePaise === null && Number(lines[i]?.qty) > 0) ? <p role="alert" className="text-sm text-bad">Contact the organizer for missing USD rates.</p> : <TotalsBox subtotal={totals.subtotalPaise} gst={totals.gstPaise} total={totals.totalPaise} gstBps={gstBps} note={PRO_FORMA_NOTE} currency={currency} />}
     </div>
   );
 }
 
-export function TotalsBox({ subtotal, gst, total, gstBps, note }: { subtotal: number; gst: number; total: number; gstBps: number; note?: string }) {
+export function TotalsBox({ subtotal, gst, total, gstBps, note, currency = "INR" }: { subtotal: number; gst: number; total: number; gstBps: number; note?: string; currency?: Currency }) {
   return (
     <div className="ml-auto w-full max-w-sm border-2 border-ink">
       <dl className="tabular divide-y divide-line text-sm">
         <div className="flex justify-between px-4 py-2">
           <dt>Subtotal</dt>
-          <dd>{formatINR(subtotal)}</dd>
+          <dd>{formatMoney(subtotal, currency)}</dd>
         </div>
         <div className="flex justify-between px-4 py-2">
           <dt>GST {gstBps / 100}%</dt>
-          <dd>{formatINR(gst)}</dd>
+          <dd>{formatMoney(gst, currency)}</dd>
         </div>
         <div className="flex justify-between bg-ink px-4 py-2 font-bold text-white">
           <dt>Total</dt>
-          <dd>{formatINR(total)}</dd>
+          <dd>{formatMoney(total, currency)}</dd>
         </div>
       </dl>
       {note ? <p className="border-t border-line px-4 py-2 text-xs text-steel">{note}</p> : null}
@@ -155,26 +155,26 @@ export function TotalsBox({ subtotal, gst, total, gstBps, note }: { subtotal: nu
 // ---------------------------------------------------------------------------
 // Power Requirements
 // ---------------------------------------------------------------------------
-export function PowerForm({ view, mode, rates, gstBps }: { view: FrameView<PowerData>; mode: Mode; rates: { singlePhasePaisePerKw: number; threePhasePaisePerKw: number }; gstBps: number }) {
+export function PowerForm({ view, mode, rates, gstBps, currency = "INR" }: { view: FrameView<PowerData>; mode: Mode; rates: { singlePhasePaisePerKw: number | null; threePhasePaisePerKw: number | null }; gstBps: number; currency?: Currency }) {
   return (
     <ModuleFrame view={view} mode={mode}>
-      {(form) => <PowerFields form={form} rates={rates} gstBps={gstBps} />}
+      {(form) => <PowerFields form={form} rates={rates} gstBps={gstBps} currency={currency} />}
     </ModuleFrame>
   );
 }
 
-function PowerFields({ form, rates, gstBps }: { form: UseFormReturn<PowerData>; rates: { singlePhasePaisePerKw: number; threePhasePaisePerKw: number }; gstBps: number }) {
+function PowerFields({ form, rates, gstBps, currency = "INR" }: { form: UseFormReturn<PowerData>; rates: { singlePhasePaisePerKw: number | null; threePhasePaisePerKw: number | null }; gstBps: number; currency?: Currency }) {
   const v = useWatch({ control: form.control }) as PowerData;
   let totals: ReturnType<typeof computePowerTotals> | null = null;
   try {
-    totals = computePowerTotals(v, rates, gstBps);
+    if (rates.singlePhasePaisePerKw !== null && rates.threePhasePaisePerKw !== null) totals = computePowerTotals(v, { singlePhasePaisePerKw: rates.singlePhasePaisePerKw, threePhasePaisePerKw: rates.threePhasePaisePerKw }, gstBps);
   } catch {
     totals = null;
   }
-  const row = (phase: "single" | "three", label: string, rate: number) => (
+  const row = (phase: "single" | "three", label: string, rate: number | null) => (
     <tr>
       <Td className="font-semibold">{label}</Td>
-      <Td className="tabular whitespace-nowrap">{formatINR(rate)} / kW</Td>
+      <Td className="tabular whitespace-nowrap">{rate === null ? "Rate pending" : formatMoney(rate, currency)} / kW</Td>
       {(["buildupKw", "showKw"] as const).map((f) => (
         <Td key={f}>
           <label className="sr-only" htmlFor={`${phase}-${f}`}>
@@ -185,7 +185,7 @@ function PowerFields({ form, rates, gstBps }: { form: UseFormReturn<PowerData>; 
         </Td>
       ))}
       <Td className="tabular text-right">{totals ? (totals[phase].totalCentiKw / 100).toFixed(2) : "—"}</Td>
-      <Td className="tabular text-right">{totals ? formatINR(totals[phase].amountPaise) : "—"}</Td>
+      <Td className="tabular text-right">{totals ? formatMoney(totals[phase].amountPaise, currency) : "—"}</Td>
     </tr>
   );
   return (
@@ -207,7 +207,8 @@ function PowerFields({ form, rates, gstBps }: { form: UseFormReturn<PowerData>; 
         </tbody>
       </Table>
       <p className="text-xs text-steel">kW values up to 2 decimal places.</p>
-      {totals ? <TotalsBox subtotal={totals.subtotalPaise} gst={totals.gstPaise} total={totals.totalPaise} gstBps={gstBps} note={PRO_FORMA_NOTE} /> : null}
+      {rates.singlePhasePaisePerKw === null || rates.threePhasePaisePerKw === null ? <p role="alert" className="text-sm text-bad">USD power rates are pending organizer confirmation.</p> : null}
+      {totals ? <TotalsBox subtotal={totals.subtotalPaise} gst={totals.gstPaise} total={totals.totalPaise} gstBps={gstBps} note={PRO_FORMA_NOTE} currency={currency} /> : null}
     </div>
   );
 }

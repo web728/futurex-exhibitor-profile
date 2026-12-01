@@ -16,9 +16,9 @@ export function renderEmail(opts: { heading: string; paragraphs: string[]; cta?:
   const text = [opts.heading, "", ...opts.paragraphs, ...(ctaUrl ? ["", `${opts.cta!.label}: ${ctaUrl}`] : []), "", `— Futurex Trade Fair & Events Pvt Ltd · ${EVENT_NAME}`, opts.footerNote ?? ""]
     .join("\n")
     .trim();
-  const html = `<!doctype html><html><body style="margin:0;background:#f4f4f4;font-family:Montserrat,Arial,sans-serif;color:#202222">
+  const html = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:#f4f4f4;font-family:Montserrat,Arial,sans-serif;color:#202222">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-top:6px solid #FAA819">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-top:6px solid #FAA819">
 <tr><td style="background:#202222;color:#ffffff;padding:16px 24px;font-weight:700;letter-spacing:.04em">FUTUREX EXHIBITOR CONNECT</td></tr>
 <tr><td style="padding:24px">
 <h1 style="font-size:20px;margin:0 0 16px">${escapeHtml(opts.heading)}</h1>

@@ -35,7 +35,7 @@ export async function renderXlsx(title: string, sections: ReportSection[]): Prom
   }
   const meta = wb.addWorksheet("About");
   meta.addRow([escapeSpreadsheetCell(title)]);
-  meta.addRow([`Generated ${new Date().toISOString()} (UTC). Amounts in INR; kW to 2 decimals. Confidential – organizer use only.`]);
+  meta.addRow([`Generated ${new Date().toISOString()} (UTC). Amounts in indicated currency; kW to 2 decimals. Confidential – organizer use only.`]);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 

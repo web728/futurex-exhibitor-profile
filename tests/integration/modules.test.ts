@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { CatalogueItem, EventConfig, ModuleSubmission, Notification, Revision, AuditEvent } from "@/server/models";
+import { Company, CatalogueItem, EventConfig, ModuleSubmission, Notification, Revision, AuditEvent } from "@/server/models";
 import {
   adminEditModule,
   getModuleView,
@@ -108,6 +108,23 @@ describe("fascia", () => {
 });
 
 describe("furniture & power totals", () => {
+  it("uses independent USD rates and preserves the currency snapshot", async () => {
+    const e = await makeExhibitor(admin);
+    await Company.updateOne({ _id: e.companyId }, { $set: { country: "Germany" } });
+    const chair = await itemId("Black Leather Chair");
+    await save(e, "furniture", { lines: [{ itemId: chair, qty: 2 }] });
+    await expect(submit(e, "furniture")).rejects.toMatchObject({ code: "validation" });
+    await CatalogueItem.updateOne({ _id: chair }, { $set: { unitPriceCents: 1500 } });
+    try {
+      await submit(e, "furniture");
+      expect((await getModuleView(e, "furniture")).totals).toMatchObject({ currency: "USD", subtotalPaise: 3000, gstPaise: 540, totalPaise: 3540 });
+      await CatalogueItem.updateOne({ _id: chair }, { $set: { unitPriceCents: 2500 } });
+      expect((await getModuleView(e, "furniture")).totals).toMatchObject({ currency: "USD", totalPaise: 3540 });
+    } finally {
+      await CatalogueItem.updateOne({ _id: chair }, { $unset: { unitPriceCents: 1 } });
+    }
+  });
+
   it("2 chairs + glass table: subtotal 4100, GST 738, total 4838", async () => {
     const e = await makeExhibitor(admin, { scheme: "indoor_bare" });
     await save(e, "furniture", { lines: [{ itemId: await itemId("Black Leather Chair"), qty: 2 }, { itemId: await itemId("Glass Round Table"), qty: 1 }] });

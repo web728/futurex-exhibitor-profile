@@ -57,7 +57,7 @@ export default async function SettingsPage() {
       </nav>
       <div className="min-w-0 space-y-5 sm:space-y-6">
         <Card id="rates" className={sectionClass}>
-          <CardHeader title="Rates, GST and Limits" description="Amounts in INR. New rates apply to future submissions; earlier revisions keep their snapshots." />
+          <CardHeader title="Rates, GST and Limits" description="Independent INR and USD rates. Blank USD rates are unavailable. New rates apply to future submissions; earlier revisions keep their snapshots." />
           <CardBody>
             <ActionForm action={updateRatesAction.bind(null, v)}>
               <fieldset disabled={ro} className="grid min-w-0 items-end gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -72,6 +72,15 @@ export default async function SettingsPage() {
                 </Field>
                 <Field label="Refundable Deposit per Bare Stall (₹)" htmlFor="deposit">
                   <Input id="deposit" name="deposit" inputMode="decimal" defaultValue={paiseToFixed(cfg.depositPaise)} />
+                </Field>
+                <Field label="Single Phase (USD per kW)" htmlFor="singlePhaseUSD">
+                  <Input id="singlePhaseUSD" name="singlePhaseUSD" inputMode="decimal" defaultValue={cfg.power.singlePhaseCentsPerKw == null ? "" : paiseToFixed(cfg.power.singlePhaseCentsPerKw)} />
+                </Field>
+                <Field label="Three Phase (USD per kW)" htmlFor="threePhaseUSD">
+                  <Input id="threePhaseUSD" name="threePhaseUSD" inputMode="decimal" defaultValue={cfg.power.threePhaseCentsPerKw == null ? "" : paiseToFixed(cfg.power.threePhaseCentsPerKw)} />
+                </Field>
+                <Field label="Refundable Deposit (USD)" htmlFor="depositUSD">
+                  <Input id="depositUSD" name="depositUSD" inputMode="decimal" defaultValue={cfg.depositCents == null ? "" : paiseToFixed(cfg.depositCents)} />
                 </Field>
                 <Field label="Indoor Bare Maximum Height (ft)" htmlFor="indoorMaxHeightFeet">
                   <Input id="indoorMaxHeightFeet" name="indoorMaxHeightFeet" inputMode="decimal" defaultValue={String(cfg.indoorMaxHeightFeet)} />

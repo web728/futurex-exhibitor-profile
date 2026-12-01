@@ -6,6 +6,7 @@ import { badRequest, conflict, forbidden, invalid, notFound } from "@/server/err
 import { profileSchema, stallSchema, type ProfileInput, type StallInput } from "@/lib/schemas";
 import { SCHEME_LABELS, isBare, type ModuleKey, type Scheme } from "@/lib/constants";
 import { badgeCap, type ShellAllocation } from "@/lib/calc";
+import { currencyForCountry } from "@/lib/currency";
 import { normalizeWebsite } from "@/lib/sanitize";
 import { notifyAdmins, notifyCompany } from "./notify";
 
@@ -18,9 +19,13 @@ export interface CompanyBundle {
 }
 
 export async function getCompanyBundle(eventId: Types.ObjectId, companyId: Types.ObjectId): Promise<CompanyBundle> {
-  const company = await Company.findOne({ _id: companyId, eventId }).lean<CompanyDoc>();
+  const [company, stall, clearance, membership] = await Promise.all([
+    Company.findOne({ _id: companyId, eventId }).lean<CompanyDoc>(),
+    Stall.findOne({ eventId, companyId }).lean<StallDoc>(),
+    Clearance.findOne({ eventId, companyId }).lean<ClearanceDoc>(),
+    Membership.findOne({ eventId, companyId }).lean(),
+  ]);
   if (!company) throw notFound("Company not found.");
-  const stall = await Stall.findOne({ eventId, companyId }).lean<StallDoc>();
   let duplicateStallCompanies: { id: string; name: string }[] = [];
   if (stall) {
     const dups = await Stall.find({ eventId, stallKey: stall.stallKey, companyId: { $ne: companyId } }, { companyId: 1 }).lean();
@@ -29,8 +34,6 @@ export async function getCompanyBundle(eventId: Types.ObjectId, companyId: Types
       duplicateStallCompanies = cos.map((c) => ({ id: c._id.toString(), name: c.displayName || c.legalName }));
     }
   }
-  const clearance = await Clearance.findOne({ eventId, companyId }).lean<ClearanceDoc>();
-  const membership = await Membership.findOne({ eventId, companyId }).lean();
   const account = membership
     ? await User.findById(membership.userId, { email: 1, status: 1, lastLoginAt: 1, mustChangePassword: 1 }).lean<CompanyBundle["account"]>()
     : null;
@@ -62,6 +65,10 @@ export async function updateProfile(actor: Actor, input: ProfileInput & { compan
   const current = await Company.findOne({ _id: companyId, eventId }).lean<CompanyDoc>();
   if (!current) throw notFound();
   if (current.status === "cancelled" && !isAdmin(actor)) throw forbidden();
+  if (!isAdmin(actor) && currencyForCountry(current.country) !== currencyForCountry(p.country)) {
+    const previous = await ModuleSubmission.exists({ eventId, companyId, module: { $in: ["furniture", "power", "design"] }, submittedAt: { $ne: null } });
+    if (previous) throw forbidden("Billing country changes after submission require organizer assistance.");
+  }
   const update = {
     legalName: p.legalName,
     displayName: p.displayName,

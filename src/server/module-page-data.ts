@@ -6,7 +6,7 @@ import { getBundleForActor } from "@/server/services/profile";
 import { assetSummaries } from "@/server/services/assets";
 import { listCatalogue } from "@/server/services/config";
 import { badgeCap } from "@/lib/calc";
-import { formatINR } from "@/lib/money";
+import { currencyForCountry, selectedRate, depositLabel } from "@/lib/currency";
 import { renderTerms } from "@/server/defaults";
 import type { Actor } from "@/server/actor";
 import type { ModuleKey } from "@/lib/constants";
@@ -21,6 +21,7 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
     getConfig(actor.eventId),
     getBundleForActor(actor, companyId),
   ]);
+  const currency = currencyForCountry(bundle.company.country);
   const extra: Record<string, unknown> = {};
   if (module === "furniture") {
     const items = await listCatalogue(actor.eventId);
@@ -28,7 +29,7 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
       id: i._id.toString(),
       name: i.name,
       description: i.description,
-      unitPricePaise: i.unitPricePaise,
+      unitPricePaise: selectedRate(i.unitPricePaise, i.unitPriceCents, currency),
       enabled: i.enabled,
       image: i.imageAssetId ? `/api/assets/${i.imageAssetId.toString()}?inline=1` : i.defaultImage || "/furniture/generic.svg",
       imageCredit: i.imageCredit,
@@ -46,7 +47,7 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
     extra.terms = {
       version: config.terms.design.version,
       title: config.terms.design.title,
-      body: renderTerms(config.terms.design.body, { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: formatINR(config.depositPaise) }),
+      body: renderTerms(config.terms.design.body, { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: depositLabel(config, currency) }),
     };
   }
   const c = bundle.company;
@@ -55,8 +56,9 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
     revisions: plain(revisions),
     config: plain({
       gstBps: config.gstBps,
-      power: config.power,
-      depositText: formatINR(config.depositPaise),
+      currency,
+      power: { singlePhasePaisePerKw: selectedRate(config.power.singlePhasePaisePerKw, config.power.singlePhaseCentsPerKw, currency), threePhasePaisePerKw: selectedRate(config.power.threePhasePaisePerKw, config.power.threePhaseCentsPerKw, currency) },
+      depositText: depositLabel(config, currency),
       indoorMaxHeightFeet: config.indoorMaxHeightFeet,
       shellBands: config.shellBands,
     }),

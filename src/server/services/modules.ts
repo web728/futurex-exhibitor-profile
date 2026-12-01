@@ -34,6 +34,7 @@ import {
   type ModuleDataMap,
   type PowerData,
 } from "@/lib/schemas";
+import { currencyForCountry, selectedRate } from "@/lib/currency";
 import { badgeCap, computeFurnitureTotals, computePowerTotals, needsTechnicalReview } from "@/lib/calc";
 import { getConfig } from "./event";
 import { assertAssetsOwned } from "./assets";
@@ -173,8 +174,10 @@ function stripStamps(module: ModuleKey, data: unknown): unknown {
 
 export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K, companyIdInput?: string | null): Promise<ModuleView<K>> {
   const ctx = await loadCtx(actor, companyIdInput);
-  const sub = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }).lean<ModuleSubmissionDoc>();
-  const lock = await lockState(ctx.config, ctx.eventId, ctx.companyId, module);
+  const [sub, lock] = await Promise.all([
+    ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }).lean<ModuleSubmissionDoc>(),
+    lockState(ctx.config, ctx.eventId, ctx.companyId, module),
+  ]);
   const status: SubmissionStatus = sub?.status ?? "not_started";
   const parse = (raw: unknown) => {
     const r = parseDraft(module, raw ?? {});
@@ -284,6 +287,7 @@ async function prepareSubmission<K extends ModuleKey>(module: K, data: ModuleDat
   let totals: Record<string, unknown> | null = null;
   let out: Record<string, unknown> = { ...(data as Record<string, unknown>) };
   const now = new Date();
+  const currency = currencyForCountry(ctx.company.country);
 
   if (module === "furniture") {
     const d = data as FurnitureData;
@@ -294,13 +298,18 @@ async function prepareSubmission<K extends ModuleKey>(module: K, data: ModuleDat
       const item = byId.get(l.itemId);
       if (!item) throw invalid([{ path: "lines", message: "An item in your order no longer exists. Remove it and submit again." }]);
       if (!item.enabled && !opts.byAdmin) throw invalid([{ path: "lines", message: `${item.name} is no longer available. Remove it and submit again.` }]);
-      return { itemId: l.itemId, name: item.name, unitPricePaise: item.unitPricePaise, qty: l.qty };
+      const rate = selectedRate(item.unitPricePaise, item.unitPriceCents, currency);
+      if (rate === null) throw invalid([{ path: "lines", message: `USD price for ${item.name} is not configured.` }]);
+      return { itemId: l.itemId, name: item.name, unitPricePaise: rate, qty: l.qty };
     });
-    totals = { ...computeFurnitureTotals(priced, ctx.config.gstBps), snapshotAt: now.toISOString() } as unknown as Record<string, unknown>;
+    totals = { ...computeFurnitureTotals(priced, ctx.config.gstBps), currency, snapshotAt: now.toISOString() } as unknown as Record<string, unknown>;
     out = { lines };
   }
   if (module === "power") {
-    totals = { ...computePowerTotals(data as PowerData, ctx.config.power, ctx.config.gstBps), snapshotAt: now.toISOString() } as unknown as Record<string, unknown>;
+    const single = selectedRate(ctx.config.power.singlePhasePaisePerKw, ctx.config.power.singlePhaseCentsPerKw, currency);
+    const three = selectedRate(ctx.config.power.threePhasePaisePerKw, ctx.config.power.threePhaseCentsPerKw, currency);
+    if (single === null || three === null) throw invalid([{ path: "single", message: "USD power rates are not configured. Contact the organizer." }]);
+    totals = { ...computePowerTotals(data as PowerData, { singlePhasePaisePerKw: single, threePhasePaisePerKw: three }, ctx.config.gstBps), currency, snapshotAt: now.toISOString() } as unknown as Record<string, unknown>;
   }
   if (module === "catalogue") {
     const d = data as CatalogueData;
@@ -313,6 +322,7 @@ async function prepareSubmission<K extends ModuleKey>(module: K, data: ModuleDat
   }
   if (module === "design") {
     const d = data as DesignData;
+    if (!opts.byAdmin && currency === "USD" && ctx.config.depositCents == null) throw badRequest("USD security deposit is not configured. Contact the organizer.");
     await assertAssetsOwned(ctx.eventId, ctx.companyId, [{ id: d.designPdfAssetId, kind: "design_pdf" }]);
     if (opts.byAdmin) {
       const prev = opts.previousSubmitted?.declaration;
@@ -443,11 +453,12 @@ export async function markNotRequired(actor: Actor, module: ModuleKey, expectedV
   if (sub.version !== expectedVersion) throw conflict();
   if (sub.status === "not_required" && !sub.draft) return { revision: sub.revision, version: sub.version };
   const empty = emptyModuleData(module) as Record<string, unknown>;
+  const currency = currencyForCountry(ctx.company.country);
   const totals =
     module === "furniture"
-      ? (computeFurnitureTotals([], ctx.config.gstBps) as unknown as Record<string, unknown>)
+      ? ({ ...computeFurnitureTotals([], ctx.config.gstBps), currency } as unknown as Record<string, unknown>)
       : module === "power"
-        ? (computePowerTotals({}, ctx.config.power, ctx.config.gstBps) as unknown as Record<string, unknown>)
+        ? ({ ...computePowerTotals({}, { singlePhasePaisePerKw: selectedRate(ctx.config.power.singlePhasePaisePerKw, ctx.config.power.singlePhaseCentsPerKw, currency) ?? 0, threePhasePaisePerKw: selectedRate(ctx.config.power.threePhasePaisePerKw, ctx.config.power.threePhaseCentsPerKw, currency) ?? 0 }, ctx.config.gstBps), currency } as unknown as Record<string, unknown>)
         : null;
   const { revision, version } = await writeRevision(sub, ctx, actor, "not_required", { data: empty, totals, flags: [] }, "not_required");
   await audit(actor, "module.not_required", { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision });

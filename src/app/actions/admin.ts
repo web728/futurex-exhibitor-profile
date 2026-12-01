@@ -207,7 +207,7 @@ export async function retryOutboxAction(id: string, _p: FormState, _fd: FormData
 // Settings (super admin – enforced in services)
 // ---------------------------------------------------------------------------
 export async function updateRatesAction(version: number, _p: FormState, fd: FormData) {
-  return act((a) => updateRates(a, version, { gstPercent: s(fd, "gstPercent"), singlePhase: s(fd, "singlePhase"), threePhase: s(fd, "threePhase"), deposit: s(fd, "deposit"), indoorMaxHeightFeet: s(fd, "indoorMaxHeightFeet"), maxLimitedAdmins: s(fd, "maxLimitedAdmins") }), "Rates saved. Existing submissions keep their rate snapshots.", ["/admin/settings"]);
+  return act((a) => updateRates(a, version, { gstPercent: s(fd, "gstPercent"), singlePhase: s(fd, "singlePhase"), threePhase: s(fd, "threePhase"), deposit: s(fd, "deposit"), singlePhaseUSD: s(fd, "singlePhaseUSD"), threePhaseUSD: s(fd, "threePhaseUSD"), depositUSD: s(fd, "depositUSD"), indoorMaxHeightFeet: s(fd, "indoorMaxHeightFeet"), maxLimitedAdmins: s(fd, "maxLimitedAdmins") }), "Rates saved. Existing submissions keep their rate snapshots.", ["/admin/settings"]);
 }
 export async function updateDeadlinesAction(version: number, _p: FormState, fd: FormData) {
   const input: Record<string, string> = {};
@@ -251,7 +251,7 @@ export async function updateVenueAction(version: number, _p: FormState, fd: Form
   return act((a) => updateVenue(a, version, { mapUrl: s(fd, "mapUrl"), venueNotes: s(fd, "venueNotes"), supportEmail: s(fd, "supportEmail"), tagline: s(fd, "tagline") }), "Venue & support details saved.", ["/"]);
 }
 export async function saveCatalogueItemAction(id: string | null, _p: FormState, fd: FormData) {
-  return act((a) => saveCatalogueItem(a, { id: id ?? undefined, name: s(fd, "name"), description: s(fd, "description"), priceINR: s(fd, "priceINR"), enabled: fd.get("enabled") === "on" }), "Catalogue item saved.", ["/admin/settings/catalogue"]);
+  return act((a) => saveCatalogueItem(a, { id: id ?? undefined, name: s(fd, "name"), description: s(fd, "description"), priceINR: s(fd, "priceINR"), priceUSD: s(fd, "priceUSD"), enabled: fd.get("enabled") === "on" }), "Catalogue item saved.", ["/admin/settings/catalogue"]);
 }
 export async function moveCatalogueItemAction(id: string, direction: "up" | "down", _p: FormState, _fd: FormData) {
   return act((a) => moveCatalogueItem(a, id, direction), "Order updated.", ["/admin/settings/catalogue"]);

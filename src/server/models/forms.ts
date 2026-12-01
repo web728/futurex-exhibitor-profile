@@ -165,6 +165,7 @@ export interface CatalogueItemDoc {
   name: string;
   description: string;
   unitPricePaise: number;
+  unitPriceCents?: number | null;
   enabled: boolean;
   order: number;
   imageAssetId: Types.ObjectId | null;
@@ -179,6 +180,7 @@ const catalogueItemSchema = new Schema<CatalogueItemDoc>(
     name: { type: String, required: true, trim: true },
     description: { type: String, default: "" },
     unitPricePaise: { type: Number, required: true, min: 0 },
+    unitPriceCents: { type: Number, min: 0, default: null },
     enabled: { type: Boolean, default: true },
     order: { type: Number, default: 0 },
     imageAssetId: { type: Schema.Types.ObjectId, default: null },

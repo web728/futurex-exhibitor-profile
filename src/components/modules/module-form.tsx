@@ -30,9 +30,9 @@ export function ModuleForm({ moduleKey, page, mode }: { moduleKey: ModuleKey; pa
     case "fascia":
       return <FasciaForm view={frame<FasciaData>(data)} mode={mode} />;
     case "furniture":
-      return <FurnitureForm view={frame<FurnitureData>(data)} mode={mode} catalogue={page.extra.catalogue as CatalogueEntry[]} gstBps={page.config.gstBps} />;
+      return <FurnitureForm view={frame<FurnitureData>(data)} mode={mode} catalogue={page.extra.catalogue as CatalogueEntry[]} gstBps={page.config.gstBps} currency={page.config.currency} />;
     case "power":
-      return <PowerForm view={frame<PowerData>(data)} mode={mode} rates={page.config.power} gstBps={page.config.gstBps} />;
+      return <PowerForm view={frame<PowerData>(data)} mode={mode} rates={page.config.power} gstBps={page.config.gstBps} currency={page.config.currency} />;
     case "badges":
       return <BadgesForm view={frame<BadgesData>(data)} mode={mode} cap={page.badgeCap} />;
     case "possession":
