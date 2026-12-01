@@ -115,7 +115,7 @@ export function AssetUpload({ id, kind, accept, value, info, onChange, disabled,
           </span>
           <div className="min-w-0 flex-1">
             <p className="break-all text-sm font-semibold leading-snug">{shown?.name ?? (value ? "File attached" : "No file attached")}</p>
-            <p className="mt-1 text-xs leading-relaxed text-steel">{shown ? `${shown.mime.split("/").pop()?.toUpperCase() ?? "FILE"} · ${fmtSize(shown.size)}` : value ? "Attachment available" : "Select a file to upload"}</p>
+            
           </div>
           {value ? <CheckCircle2 className="size-4 shrink-0 text-ok" aria-label="Attached" /> : null}
         </div>
