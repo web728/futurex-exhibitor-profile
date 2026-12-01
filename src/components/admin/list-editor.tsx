@@ -385,8 +385,18 @@ export function ListEditor({
 
   // Dispatch manually instead of using a function-valued form action.
   // React's automatic form reset can reset controlled selects/checkboxes.
-  const [result, dispatch, pending] = useActionState(
-    async (previous: { response: FormState; submitted: string | null }, fd: FormData) => {
+  type ListActionState = {
+    response: FormState;
+    submitted: string | null;
+  };
+
+  const initialActionState: ListActionState = {
+    response: null,
+    submitted: null,
+  };
+
+  const [result, dispatch, pending] = useActionState<ListActionState, FormData>(
+    async (previous, fd): Promise<ListActionState> => {
       const response = await action(previous.response, fd);
       // Fetch fresh server props and the latest configuration version without a page reload.
       // Keep the manual submission path to avoid React resetting controlled fields.
@@ -395,7 +405,7 @@ export function ListEditor({
       }
       return { response, submitted: String(fd.get("json") ?? "") };
     },
-    { response: null, submitted: null },
+    initialActionState,
   );
   const state = result.response;
 
