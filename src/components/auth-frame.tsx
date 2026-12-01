@@ -15,7 +15,7 @@ interface AuthFrameProps {
 
 const EVENT_LOGO = "/brand/5th-Odisha-mining.png";
 
-const ORGANIZER_LOGO = "/brand/organizer-logo.png";
+const ORGANIZER_LOGO = "/brand/futurex-trade-&-fair.png";
 
 const EVENT_NAME =
   "5th Odisha Mining & Infrastructure International Expo 2027";
