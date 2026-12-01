@@ -1,15 +1,17 @@
-
 "use client";
 
 import {
   memo,
+  startTransition,
   useActionState,
   useCallback,
   useId,
   useMemo,
   useRef,
   useState,
+  useTransition,
 } from "react";
+import { useRouter } from "next/navigation";
 
 import {
   ChevronDown,
@@ -20,6 +22,7 @@ import {
   ListChecks,
   GripVertical,
   LockKeyhole,
+  LoaderCircle,
 } from "lucide-react";
 
 import {
@@ -309,6 +312,11 @@ const EditorRow = memo(function EditorRow({
                       }
                       className={inputClass}
                     >
+                      {!field.options?.some((option) => option.value === String(value ?? "")) ? (
+                        <option value={String(value ?? "")} disabled>
+                          Select a valid category
+                        </option>
+                      ) : null}
                       {field.options?.map(
                         (option) => (
                           <option
@@ -362,6 +370,8 @@ export function ListEditor({
   emptyItem,
 }: ListEditorProps) {
   const prefix = useId();
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
 
   const nextId = useRef(initial.length);
 
@@ -373,10 +383,23 @@ export function ListEditor({
       })),
     );
 
-  const [state, formAction, pending] =
-    useActionState(action, null);
+  // Dispatch manually instead of using a function-valued form action.
+  // React's automatic form reset can reset controlled selects/checkboxes.
+  const [result, dispatch, pending] = useActionState(
+    async (previous: { response: FormState; submitted: string | null }, fd: FormData) => {
+      const response = await action(previous.response, fd);
+      // Fetch fresh server props and the latest configuration version without a page reload.
+      // Keep the manual submission path to avoid React resetting controlled fields.
+      if (response?.ok) {
+        startRefresh(() => router.refresh());
+      }
+      return { response, submitted: String(fd.get("json") ?? "") };
+    },
+    { response: null, submitted: null },
+  );
+  const state = result.response;
 
-  const locked = disabled || pending;
+
 
   // Preserve the original server-side JSON structure.
   // Internal React IDs are never included in the payload.
@@ -387,6 +410,24 @@ export function ListEditor({
       ),
     [items],
   );
+
+  // A different settings section may revalidate this page. Only replace
+  // local edits when the list itself changed and it is safe to do so.
+  const serverPayload = JSON.stringify(initial);
+  const [seenServer, setSeenServer] = useState(serverPayload);
+  const [externalConflict, setExternalConflict] = useState(false);
+  if (seenServer !== serverPayload) {
+    setSeenServer(serverPayload);
+    if (!externalConflict && (payload === seenServer || pending || refreshing ||
+        (state?.ok && result.submitted === payload))) {
+      setItems(initial.map((values, index) => ({ id: index, values: { ...values } })));
+    } else {
+      setExternalConflict(true);
+    }
+  }
+  const busy = pending || refreshing;
+  const locked = disabled || busy || externalConflict;
+
 
   // ============================================
   // UPDATE ITEM FIELD
@@ -488,7 +529,8 @@ export function ListEditor({
   function addItem() {
     if (locked) return;
 
-    const id = nextId.current++;
+    const id = Math.max(nextId.current, ...items.map((item) => item.id + 1));
+    nextId.current = id + 1;
 
     setItems((current) => [
       ...current,
@@ -501,22 +543,25 @@ export function ListEditor({
 
   return (
     <form
-      action={formAction}
-      aria-busy={pending}
+      aria-busy={busy}
       className="min-w-0 space-y-4"
       onSubmit={(event) => {
-        if (locked) {
-          event.preventDefault();
-        }
+        event.preventDefault();
+        if (locked) return;
+        const fd = new FormData();
+        fd.set("json", payload);
+        startTransition(() => dispatch(fd));
       }}
     >
-      {/* Original server action payload */}
-      <input
-        type="hidden"
-        name="json"
-        value={payload}
-        readOnly
-      />
+      {externalConflict ? (
+        <div role="alert" className="rounded-[3px] border border-line bg-mist/40 p-3 text-sm">
+          This list changed on the server. Reload the saved list before editing again.
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => {
+            setItems(initial.map((values, index) => ({ id: index, values: { ...values } })));
+            setExternalConflict(false);
+          }}>Reload saved list (discard local edits)</Button>
+        </div>
+      ) : null}
 
       {/* List summary */}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[3px] border border-line bg-mist/40 px-3.5 py-3">
@@ -630,12 +675,12 @@ export function ListEditor({
                 pendingText="Saving…"
                 className="h-auto min-h-10 w-full gap-2 whitespace-normal px-4 py-2 text-xs leading-snug sm:w-auto"
               >
-                <Save
-                  className="size-4 shrink-0"
-                  aria-hidden="true"
-                />
-
-                Save Changes
+                {busy ? (
+                  <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                {busy ? "Saving…" : "Save Changes"}
               </SubmitButton>
             </div>
           </div>
