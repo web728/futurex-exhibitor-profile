@@ -1,11 +1,8 @@
-﻿import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { Schema, type Types } from "mongoose";
+import { requestModel as model } from "./request-model";
 import { PASS_STATUSES, PASS_TYPES, type PassStatus, type PassType, type Role } from "@/lib/constants";
 import type { PassDraft } from "@/lib/schemas";
 import type { ReconciliationWarning } from "@/lib/calc";
-
-function model<T>(name: string, schema: Schema<T>): Model<T> {
-  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
-}
 
 // ---------------------------------------------------------------------------
 // Pass
@@ -296,4 +293,3 @@ auditSchema.index({ eventId: 1, createdAt: -1 });
 auditSchema.index({ companyId: 1, createdAt: -1 });
 auditSchema.index({ action: 1, createdAt: -1 });
 export const AuditEvent = model("AuditEvent", auditSchema);
-

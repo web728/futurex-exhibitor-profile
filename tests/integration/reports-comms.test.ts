@@ -80,9 +80,11 @@ describe("reports", () => {
   it("furniture procurement totals aggregate across companies", async () => {
     const wb = await readXlsx((await generateReport(admin, "furniture", { kind: "selected", companyIds: [a.companyId!, b.companyId!] }, "xlsx")).body);
     const totals = wb.worksheets[0].getRow(2).values as unknown[];
-    expect(totals[1]).toBe("Black Leather Chair");
-    expect(totals[3]).toBe(4);
-    expect(totals[4]).toBe("3200.00");
+    expect(totals[1]).toBe("INR");
+    expect(totals[2]).toBe("Black Leather Chair");
+    expect(totals[3]).toBe("800.00");
+    expect(totals[4]).toBe(4);
+    expect(totals[5]).toBe("3200.00");
   });
 
   it("PDF paginates long reports and embeds the logos", async () => {

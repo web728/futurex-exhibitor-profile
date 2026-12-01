@@ -546,12 +546,12 @@ describe(
 
         expect(limit).toBeGreaterThan(0);
 
-        const filter = {
-          role: "admin",
-          status: {
-            $ne: "deactivated",
-          },
-        };
+       const filter = {
+  role: "admin",
+  status: {
+    $ne: "deactivated",
+  },
+} as const;
 
         const existing =
           await User.countDocuments(

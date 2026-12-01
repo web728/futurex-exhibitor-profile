@@ -62,22 +62,30 @@ export async function authenticate(emailRaw: string, password: string, ip = "unk
     throw new LoginError("invalid");
   }
   try {
+    console.info("[auth:accounts] rate-limit:start");
     await consumeRateLimit("login", `${email}|${ip}`, 10, 15 * 60);
     await consumeRateLimit("login-ip", ip, 50, 15 * 60);
+    console.info("[auth:accounts] rate-limit:ok");
   } catch (e) {
     if (e instanceof AppError && e.code === "rate_limited") throw new LoginError("rate_limited");
     throw e;
   }
+  console.info("[auth:accounts] user-query:start");
   const user = await User.findOne({ email }).lean<UserDoc>();
+  console.info("[auth:accounts] user-query:ok");
   if (!user || user.status !== "active" || !user.passwordHash) {
     console.warn("[auth:accounts] Account unavailable");
+    console.info("[auth:accounts] dummy-hash:start");
     await burnPasswordCheck(password);
+    console.info("[auth:accounts] dummy-hash:ok");
     throw new LoginError("invalid");
   }
   if (user.lockedUntil && user.lockedUntil > new Date()) throw new LoginError("locked");
   let ok: boolean;
   try {
+    console.info("[auth:accounts] password-check:start");
     ok = await verifyPassword(user.passwordHash, password);
+    console.info("[auth:accounts] password-check:ok");
   } catch (error) {
     console.error("[auth:accounts] Password verification failed", {
       errorType: error instanceof Error ? error.name : "UnknownError",
@@ -95,7 +103,9 @@ export async function authenticate(emailRaw: string, password: string, ip = "unk
     if (lock) await audit(null, "auth.account_locked", { type: "user", id: user._id }, { email });
     throw new LoginError(lock ? "locked" : "invalid");
   }
+  console.info("[auth:accounts] login-update:start");
   await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  console.info("[auth:accounts] login-update:ok");
   return { id: user._id.toString(), email: user.email, name: user.name, role: user.role, sv: user.sessionVersion };
 }
 

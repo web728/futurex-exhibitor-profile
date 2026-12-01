@@ -1,10 +1,7 @@
-import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { Schema, type Types } from "mongoose";
+import { requestModel as model } from "./request-model";
 import { MODULE_KEYS, ROLES, SCHEDULE_CATEGORIES, SCHEMES, SERVICE_CATEGORIES, type ModuleKey, type Role, type ScheduleCategory, type Scheme, type ServiceCategory } from "@/lib/constants";
 import type { ShellBand, ShellAllocation } from "@/lib/calc";
-
-function model<T>(name: string, schema: Schema<T>): Model<T> {
-  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
-}
 
 // ---------------------------------------------------------------------------
 // Event

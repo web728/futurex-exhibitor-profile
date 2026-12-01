@@ -4,7 +4,7 @@
 
   "name": "futurex-exhibitor-profile",
 
-  "main": ".open-next/worker.js",
+  "main": "./worker-entry.mjs",
 
   "compatibility_date": "2026-11-30",
 
@@ -38,6 +38,7 @@
 
   "vars": {
     "NODE_ENV": "production",
+    "CF_REQUEST_DB": "true",
 
     "APP_URL": "https://futurex-exhibitor-profile.web-a75.workers.dev",
 

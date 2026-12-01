@@ -95,14 +95,16 @@ describe("profile reuse & applicability", () => {
 });
 
 describe("fascia", () => {
-  it("accepts 30 non-space characters and rejects 31", async () => {
+  it("accepts 60 non-space characters and rejects 61", async () => {
     const e = await makeExhibitor(admin, { scheme: "indoor_shell" });
-    await save(e, "fascia", { name: "abcdefghij klmnopqrst uvwxyz1234" });
+    const sixty = "abcdefghij klmnopqrst uvwxyz1234 ".repeat(2).trim();
+    expect(sixty.replace(/\s/g, "")).toHaveLength(60);
+    await save(e, "fascia", { name: sixty });
     await submit(e, "fascia");
     const v = await getModuleView(e, "fascia");
     expect(v.status).toBe("submitted");
-    expect(v.submitted?.name).toBe("abcdefghij klmnopqrst uvwxyz1234");
-    await save(e, "fascia", { name: "abcdefghij klmnopqrst uvwxyz12345" });
+    expect(v.submitted?.name).toBe(sixty);
+    await save(e, "fascia", { name: sixty + "5" });
     await expect(submit(e, "fascia")).rejects.toMatchObject({ code: "validation" });
   });
 });

@@ -1,9 +1,6 @@
-import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { Schema, type Types } from "mongoose";
+import { requestModel as model } from "./request-model";
 import { ASSET_KINDS, MODULE_KEYS, PASS_TYPES, SUBMISSION_STATUSES, type AssetKind, type ModuleKey, type PassType, type Role, type SubmissionStatus } from "@/lib/constants";
-
-function model<T>(name: string, schema: Schema<T>): Model<T> {
-  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
-}
 
 export interface SubmissionFlag {
   code: "affected_by_stall_change" | "applicability_changed" | "technical_review" | "over_badge_cap";

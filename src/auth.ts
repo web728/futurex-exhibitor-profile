@@ -1,4 +1,3 @@
-
 import NextAuth, {
   CredentialsSignin,
   type DefaultSession,
@@ -154,7 +153,9 @@ export const {
         // --------------------------------------
 
         try {
+          console.info("[auth] authorize:db:start");
           await connectDb();
+          console.info("[auth] authorize:db:ok");
         } catch (error) {
           console.error(
             "[auth] Database connection failed",
@@ -171,12 +172,14 @@ export const {
         // --------------------------------------
 
         try {
+          console.info("[auth] authenticate:start");
           const user = await authenticate(
             email,
             password,
             clientIp(request),
           );
 
+          console.info("[auth] authenticate:ok");
           return {
             id: user.id,
             email: user.email,

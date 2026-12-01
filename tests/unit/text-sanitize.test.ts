@@ -5,12 +5,11 @@ import { parseISTLocal, toISTLocalInput, formatIST } from "@/lib/dates";
 import { validateSubmit, parseDraft, emptyModuleData } from "@/lib/schemas";
 
 describe("fascia", () => {
-  it("accepts exactly 30 non-space characters and rejects 31", () => {
-    const thirty = "ABCDEFGHIJ KLMNOPQRST UVWXYZ1234"; // 30 non-space
-    expect(validateFascia(thirty).ok).toBe(true);
-    const thirtyOne = thirty + "5";
-    const r = validateFascia(thirtyOne);
-    expect(r.ok).toBe(false);
+  it("accepts exactly 60 non-space characters and rejects 61", () => {
+    const sixty = "ABCDEFGHIJ KLMNOPQRST UVWXYZ1234 ".repeat(2).trim();
+    expect(sixty.replace(/\s/g, "")).toHaveLength(60);
+    expect(validateFascia(sixty).ok).toBe(true);
+    expect(validateFascia(sixty + "5").ok).toBe(false);
   });
   it("uppercases and collapses whitespace", () => {
     expect(normalizeFascia("  fluido   sense pvt ltd ")).toBe("FLUIDO SENSE PVT LTD");
