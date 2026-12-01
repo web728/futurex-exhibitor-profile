@@ -1,485 +1,721 @@
 
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 
 import {
-  ArrowLeft,
-  ArrowUp,
-  ArrowDown,
-  Plus,
-  Save,
+  CheckCircle2,
+  XCircle,
+  ShieldCheck,
+  QrCode,
+  Search,
+  FileText,
+  ArrowRight,
+  ScanLine,
+  Info,
+  RotateCcw,
+  Package,
+  Building2,
 } from "lucide-react";
 
 import { requireAdminPage } from "@/server/session";
-import { listCatalogue } from "@/server/services/config";
+import { verifyPass } from "@/server/services/passes";
 
 import {
-  moveCatalogueItemAction,
-  saveCatalogueItemAction,
-} from "@/app/actions/admin";
-
-import { ActionForm } from "@/components/action-form";
-import { SubmitButton } from "@/components/form-bits";
-import { CatalogueImageControl } from "@/components/admin/catalogue-image";
-
-import {
-  Alert,
-  Badge,
+  Button,
   Card,
   CardBody,
   CardHeader,
-  Checkbox,
-  EmptyState,
   Field,
   Input,
+  KeyValue,
   PageHeader,
+  Table,
+  Td,
+  Th,
+  Badge,
+  Alert,
   buttonVariants,
 } from "@/components/ui";
 
-import { paiseToFixed } from "@/lib/money";
+import {
+  PASS_TYPE_LABELS,
+  SCHEME_LABELS,
+} from "@/lib/constants";
+
+import { formatIST } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
+import type { PassDraft } from "@/lib/schemas";
+
 export const metadata: Metadata = {
-  title: "Furniture Catalogue",
+  title: "Verify Pass",
+  referrer: "no-referrer",
 };
 
 export const dynamic = "force-dynamic";
 
-const actionClass =
-  "h-auto min-h-9 max-w-full whitespace-normal px-3 py-2 text-xs leading-snug";
+interface VerifyPageProps {
+  searchParams: Promise<
+    Record<string, string | string[] | undefined>
+  >;
+}
 
-export default async function CatalogueSettings() {
+function getParam(
+  value: string | string[] | undefined,
+): string {
+  return typeof value === "string"
+    ? value.trim()
+    : "";
+}
+
+export default async function VerifyPage({
+  searchParams,
+}: VerifyPageProps) {
   const actor = await requireAdminPage();
 
-  const items = await listCatalogue(actor.eventId);
+  const sp = await searchParams;
 
-  const ro = actor.role !== "super_admin";
+  const passNumber = getParam(sp.n);
+  const versionInput = getParam(sp.v);
+  const token = getParam(sp.t);
 
-  const enabledCount = items.filter(
-    (item) => item.enabled,
-  ).length;
+  const hasInput =
+    sp.n !== undefined ||
+    sp.v !== undefined ||
+    sp.t !== undefined;
+
+  const version = Number(versionInput);
+
+  const validInput =
+    passNumber.length > 0 &&
+    /^\d+$/.test(versionInput) &&
+    Number.isSafeInteger(version) &&
+    version > 0 &&
+    token.length > 0;
+
+  const result =
+    hasInput && validInput
+      ? await verifyPass(
+          actor,
+          passNumber,
+          version,
+          token,
+        )
+      : null;
+
+  const materials =
+    result?.valid && result.pass
+      ? (
+          (result.pass.submitted as PassDraft | null)
+            ?.items ?? []
+        )
+      : [];
+
+  const actionClass =
+    "h-auto min-h-10 max-w-full gap-2 whitespace-normal px-4 py-2.5 text-sm leading-snug";
 
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 space-y-5 sm:space-y-6">
+
+      {/* PAGE HEADER */}
+
       <PageHeader
-        eyebrow={
-          <Link
-            href="/admin/settings"
-            className="underline decoration-ink/30 underline-offset-4"
-          >
-            Settings
-          </Link>
-        }
-        title="Furniture Catalogue"
-        description="Manage furniture names, unit prices, images and ordering availability. All prices exclude GST."
+        title="Verify Pass"
+        description="Verify exhibitor passes, material movement authorization and QR credentials securely."
         actions={
-          <Link
-            href="/admin/settings"
-            className={cn(
-              buttonVariants({
-                variant: "outline",
-              }),
-              "w-full sm:w-auto",
-            )}
-          >
-            <ArrowLeft
-              className="size-4 shrink-0"
+          <Badge tone="dark">
+            <ShieldCheck
+              className="size-3.5 shrink-0"
               aria-hidden="true"
             />
-
-            Back to Settings
-          </Link>
+            Organizer Access Only
+          </Badge>
         }
       />
 
-      <div className="space-y-5 sm:space-y-6">
-        {/* Permissions and catalogue information */}
-        {ro ? (
-          <Alert tone="info" title="Read Only">
-            Only the super admin can modify
-            catalogue items.
-          </Alert>
-        ) : null}
+      {/* VERIFICATION RESULT */}
 
-        <Alert
-          tone="warn"
-          title="Representative Images"
+      {result ? (
+        <Card
+          className={cn(
+            "min-w-0 overflow-hidden border-l-4",
+            result.valid
+              ? "border-l-ok"
+              : "border-l-bad",
+          )}
         >
-          Replace default illustrations with
-          licensed product photos when available.
-          Disabling an item hides it from new orders;
-          previously submitted orders retain their
-          original snapshots.
-        </Alert>
-
-        {/* Catalogue summary */}
-        <Card>
           <CardBody>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold">
-                  Catalogue Items
-                </h2>
+            <div
+              role="status"
+              className={cn(
+                "flex min-w-0 flex-col gap-4 rounded-[3px] border p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5",
+                result.valid
+                  ? "border-ok/25 bg-ok-soft"
+                  : "border-bad/25 bg-bad-soft",
+              )}
+            >
+              <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
 
-                <p className="mt-1 text-xs leading-relaxed text-steel">
-                  Items are displayed in their
-                  configured ordering sequence.
-                </p>
+                <div
+                  className={cn(
+                    "flex size-12 shrink-0 items-center justify-center rounded-[3px] border bg-white sm:size-14",
+                    result.valid
+                      ? "border-ok/25 text-ok"
+                      : "border-bad/25 text-bad",
+                  )}
+                >
+                  {result.valid ? (
+                    <CheckCircle2
+                      className="size-7 sm:size-8"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <XCircle
+                      className="size-7 sm:size-8"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-steel">
+                    Verification Result
+                  </p>
+
+                  <h2
+                    className={cn(
+                      "font-display mt-1 break-words text-2xl uppercase leading-tight sm:text-3xl",
+                      result.valid
+                        ? "text-ok"
+                        : "text-bad",
+                    )}
+                  >
+                    {result.valid
+                      ? "Valid Pass"
+                      : "Invalid Pass"}
+                  </h2>
+
+                  <p
+                    className={cn(
+                      "mt-1 break-words text-xs leading-relaxed sm:text-sm",
+                      result.valid
+                        ? "text-ink-2"
+                        : "font-medium text-bad",
+                    )}
+                  >
+                    {result.valid
+                      ? "Pass verification completed successfully."
+                      : result.reason ||
+                        "This pass could not be verified."}
+                  </p>
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <Badge tone="neutral">
-                  {items.length} Total
-                </Badge>
-
-                <Badge tone="ok">
-                  {enabledCount} Available
-                </Badge>
-
-                <Badge tone="neutral">
-                  {items.length - enabledCount} Disabled
+              <div className="shrink-0">
+                <Badge tone={result.valid ? "ok" : "warn"}>
+                  {result.valid
+                    ? "Verified"
+                    : "Verification Failed"}
                 </Badge>
               </div>
             </div>
-          </CardBody>
-        </Card>
 
-        {/* Existing catalogue items */}
-        {items.length ? (
-          <ol className="space-y-4">
-            {items.map((item, index) => {
-              const itemId = item._id.toString();
+            {/* PASS INFORMATION */}
 
-              return (
-                <li key={itemId} className="min-w-0">
-                  <Card>
-                    <CardHeader
-                      title={
-                        <span className="flex flex-wrap items-center gap-2.5">
-                          <span className="tabular text-xs font-semibold text-steel">
-                            #{String(index + 1).padStart(2, "0")}
-                          </span>
+            {result.pass ? (
+              <div className="mt-5 min-w-0 space-y-5">
 
-                          <span className="break-words">
-                            {item.name}
-                          </span>
-                        </span>
-                      }
-                      actions={
-                        <Badge
-                          tone={
-                            item.enabled
-                              ? "ok"
-                              : "warn"
-                          }
-                        >
-                          {item.enabled
-                            ? "Available"
-                            : "Disabled"}
-                        </Badge>
-                      }
+                <section className="min-w-0">
+                  <div className="mb-3 flex items-center gap-2">
+                    <FileText
+                      className="size-4 shrink-0 text-steel"
+                      aria-hidden="true"
                     />
 
-                    <CardBody>
-                      <div
-                        className={cn(
-                          "grid min-w-0 items-start gap-5",
-                          "lg:grid-cols-[160px_minmax(0,1fr)]",
-                          "xl:gap-6",
-                        )}
-                      >
-                        {/* Image and image controls */}
-                        <div className="min-w-0 space-y-3">
-                          <div
-                            className={cn(
-                              "relative aspect-square",
-                              "w-full max-w-40",
-                              "overflow-hidden rounded-[3px]",
-                              "border border-line bg-mist/50",
-                            )}
-                          >
-                            <Image
-                              src={
-                                item.imageAssetId
-                                  ? `/api/assets/${item.imageAssetId}?inline=1`
-                                  : item.defaultImage ||
-                                    "/furniture/generic.svg"
-                              }
-                              alt={item.name}
-                              fill
-                              sizes="160px"
-                              loading="lazy"
-                              unoptimized
-                              className="object-contain p-2"
-                            />
-                          </div>
+                    <h3 className="text-sm font-bold">
+                      Pass Information
+                    </h3>
+                  </div>
 
-                          {item.imageCredit ? (
-                            <p className="break-words text-[11px] leading-relaxed text-steel">
-                              {item.imageCredit}
-                            </p>
-                          ) : null}
+                  <div className="min-w-0 break-words rounded-[3px] border border-line bg-white p-3 sm:p-4">
+                    <KeyValue
+                      items={[
+                        [
+                          "Pass Number",
+                          result.pass.passNumber,
+                        ],
+                        [
+                          "Pass Type",
+                          PASS_TYPE_LABELS[
+                            result.pass.type
+                          ],
+                        ],
+                        [
+                          "Current Version",
+                          String(result.pass.version),
+                        ],
+                        [
+                          "Exhibitor",
+                          result.company
+                            ? result.company.displayName ||
+                              result.company.legalName
+                            : "—",
+                        ],
 
-                          <CatalogueImageControl
-                            itemId={itemId}
-                            hasCustom={!!item.imageAssetId}
-                            disabled={ro}
-                          />
-                        </div>
+                        ...(result.valid && result.stall
+                          ? ([
+                              [
+                                "Stall Number",
+                                `${result.stall.hall}/${result.stall.stallNumber}`,
+                              ],
+                              [
+                                "Stall Scheme",
+                                SCHEME_LABELS[
+                                  result.stall.scheme
+                                ],
+                              ],
+                            ] as [string, string][])
+                          : []),
 
-                        {/* Item settings */}
-                        <div className="min-w-0 space-y-4">
-                          <ActionForm
-                            action={saveCatalogueItemAction.bind(
-                              null,
-                              itemId,
-                            )}
-                            className="space-y-4"
-                          >
-                            <fieldset
-                              disabled={ro}
-                              className="grid min-w-0 items-start gap-4 sm:grid-cols-2"
-                            >
-                              <Field
-                                label="Item Name"
-                                htmlFor={`n-${index}`}
-                              >
-                                <Input
-                                  id={`n-${index}`}
-                                  name="name"
-                                  defaultValue={item.name}
-                                />
-                              </Field>
+                        [
+                          "Approved At",
+                          result.pass.approvedAt
+                            ? formatIST(
+                                result.pass.approvedAt,
+                              )
+                            : "—",
+                        ],
+                        [
+                          "Approved By",
+                          result.pass.approvedByName ||
+                            "—",
+                        ],
+                      ]}
+                    />
+                  </div>
+                </section>
 
-                              <Field
-                                label="Unit Price (₹, excl. GST)"
-                                htmlFor={`p-${index}`}
-                              >
-                                <Input
-                                  id={`p-${index}`}
-                                  name="priceINR"
-                                  inputMode="decimal"
-                                  defaultValue={paiseToFixed(
-                                    item.unitPricePaise,
-                                  )}
-                                />
-                              </Field>
+                {/* VERIFIED MATERIALS */}
 
-                              <Field label="Unit Price (USD, excl. GST)" htmlFor={`usd-${index}`}>
-                                <Input id={`usd-${index}`} name="priceUSD" inputMode="decimal" defaultValue={item.unitPriceCents == null ? "" : paiseToFixed(item.unitPriceCents)} placeholder="Not configured" />
-                              </Field>
-                              <Field
-                                label="Description"
-                                htmlFor={`d-${index}`}
-                                className="sm:col-span-2"
-                              >
-                                <Input
-                                  id={`d-${index}`}
-                                  name="description"
-                                  defaultValue={item.description}
-                                />
-                              </Field>
+                {result.valid && materials.length > 0 ? (
+                  <section className="min-w-0">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
 
-                              <div className="rounded-[3px] border border-line bg-mist/40 p-3 sm:col-span-2">
-                                <Checkbox
-                                  id={`e-${index}`}
-                                  name="enabled"
-                                  defaultChecked={item.enabled}
-                                  label="Available to Order"
-                                />
-                              </div>
+                      <div className="flex items-center gap-2">
+                        <Package
+                          className="size-4 shrink-0 text-steel"
+                          aria-hidden="true"
+                        />
 
-                              {!ro ? (
-                                <div className="border-t border-line pt-4 sm:col-span-2">
-                                  <SubmitButton
-                                    size="sm"
-                                    variant="dark"
-                                    className={cn(
-                                      actionClass,
-                                      "w-full sm:w-auto",
-                                    )}
-                                  >
-                                    <Save
-                                      className="size-4 shrink-0"
-                                      aria-hidden="true"
-                                    />
-
-                                    Save Changes
-                                  </SubmitButton>
-                                </div>
-                              ) : null}
-                            </fieldset>
-                          </ActionForm>
-
-                          {/* Reordering controls */}
-                          {!ro ? (
-                            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-                              <span className="mr-1 text-xs font-medium text-steel">
-                                Display Order
-                              </span>
-
-                              <ActionForm
-                                action={moveCatalogueItemAction.bind(
-                                  null,
-                                  itemId,
-                                  "up",
-                                )}
-                                className="min-w-0 space-y-0"
-                              >
-                                <SubmitButton
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={index === 0}
-                                  aria-label={`Move ${item.name} up`}
-                                  className={actionClass}
-                                >
-                                  <ArrowUp
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                  />
-
-                                  Up
-                                </SubmitButton>
-                              </ActionForm>
-
-                              <ActionForm
-                                action={moveCatalogueItemAction.bind(
-                                  null,
-                                  itemId,
-                                  "down",
-                                )}
-                                className="min-w-0 space-y-0"
-                              >
-                                <SubmitButton
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={
-                                    index === items.length - 1
-                                  }
-                                  aria-label={`Move ${item.name} down`}
-                                  className={actionClass}
-                                >
-                                  <ArrowDown
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                  />
-
-                                  Down
-                                </SubmitButton>
-                              </ActionForm>
-                            </div>
-                          ) : null}
-                        </div>
+                        <h3 className="text-sm font-bold">
+                          Authorized Materials
+                        </h3>
                       </div>
-                    </CardBody>
-                  </Card>
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <EmptyState title="No catalogue items">
-            Furniture items will appear here
-            once they are added.
-          </EmptyState>
-        )}
 
-        {/* Add catalogue item */}
-        {!ro ? (
-          <Card className="border-t-4 border-t-hazard">
-            <CardHeader
-              title={
-                <span className="flex items-center gap-2">
-                  <Plus
-                    className="size-[18px] shrink-0"
-                    aria-hidden="true"
-                  />
+                      <Badge tone="neutral">
+                        {materials.length}{" "}
+                        {materials.length === 1
+                          ? "Item"
+                          : "Items"}
+                      </Badge>
+                    </div>
 
-                  Add Item
-                </span>
-              }
-              description="Create a new furniture item for exhibitor orders."
-            />
+                    <div className="min-w-0 overflow-x-auto rounded-[3px] border border-line">
+                      <Table
+                        aria-label="Authorized materials"
+                        className="min-w-[600px]"
+                      >
+                        <thead>
+                          <tr>
+                            <Th>#</Th>
+                            <Th>Description</Th>
+                            <Th>Qty</Th>
+                            <Th>Unit</Th>
+                            <Th>Serial Number</Th>
+                          </tr>
+                        </thead>
 
-            <CardBody>
-              <ActionForm
-                action={saveCatalogueItemAction.bind(
-                  null,
-                  null,
-                )}
-                resetOnSuccess
-                className="space-y-5"
-              >
-                <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                  <Field
-                    label="Item Name"
-                    htmlFor="new-name"
-                  >
-                    <Input
-                      id="new-name"
-                      name="name"
-                      placeholder="Enter item name"
-                    />
-                  </Field>
+                        <tbody>
+                          {materials.map((item, index) => (
+                            <tr
+                              key={index}
+                              className="hover:bg-mist/40"
+                            >
+                              <Td>
+                                <span className="tabular text-xs text-steel">
+                                  {String(
+                                    index + 1,
+                                  ).padStart(2, "0")}
+                                </span>
+                              </Td>
 
-                  <Field
-                    label="Unit Price (₹, excl. GST)"
-                    htmlFor="new-price"
-                  >
-                    <Input
-                      id="new-price"
-                      name="priceINR"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                    />
-                  </Field>
+                              <Td>
+                                <span className="block min-w-32 whitespace-normal break-words font-medium">
+                                  {item.description}
+                                </span>
+                              </Td>
 
-                  <Field label="Unit Price (USD, excl. GST)" htmlFor="new-usd">
-                    <Input id="new-usd" name="priceUSD" inputMode="decimal" placeholder="Not configured" />
-                  </Field>
-                  <Field
-                    label="Description"
-                    htmlFor="new-desc"
-                    className="sm:col-span-2"
-                  >
-                    <Input
-                      id="new-desc"
-                      name="description"
-                      placeholder="Short item description"
-                    />
-                  </Field>
-                </div>
+                              <Td>
+                                <span className="tabular font-semibold">
+                                  {item.qty}
+                                </span>
+                              </Td>
 
-                <div className="rounded-[3px] border border-line bg-mist/40 p-3.5">
-                  <Checkbox
-                    id="new-enabled"
-                    name="enabled"
-                    defaultChecked
-                    label="Available to Order"
-                  />
-                </div>
+                              <Td>{item.unit}</Td>
 
-                <div className="border-t border-line pt-4">
-                  <SubmitButton
-                    size="sm"
+                              <Td>
+                                <span className="break-all">
+                                  {item.serial || "—"}
+                                </span>
+                              </Td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </div>
+                  </section>
+                ) : null}
+
+                {/* RESULT ACTIONS */}
+
+                <div className="flex min-w-0 flex-col gap-2.5 border-t border-line pt-4 sm:flex-row sm:flex-wrap">
+
+                  <Link
+                    href={`/admin/passes/${result.pass._id}`}
                     className={cn(
+                      buttonVariants({
+                        variant: "dark",
+                      }),
                       actionClass,
                       "w-full sm:w-auto",
                     )}
                   >
-                    <Plus
+                    <FileText
                       className="size-4 shrink-0"
                       aria-hidden="true"
                     />
 
-                    Add Item
-                  </SubmitButton>
+                    Open Pass Record
+
+                    <ArrowRight
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                  </Link>
+
+                  <Link
+                    href="/admin/verify"
+                    className={cn(
+                      buttonVariants({
+                        variant: "outline",
+                      }),
+                      actionClass,
+                      "w-full sm:w-auto",
+                    )}
+                  >
+                    <RotateCcw
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+
+                    Verify Another Pass
+                  </Link>
                 </div>
-              </ActionForm>
+              </div>
+            ) : null}
+          </CardBody>
+        </Card>
+      ) : null}
+
+      {/* INVALID OR INCOMPLETE INPUT */}
+
+      {hasInput && !validInput ? (
+        <Alert
+          tone="warn"
+          title="Incomplete Verification Details"
+        >
+          Enter a pass number, a valid positive version
+          number and the verification token from the
+          original QR code.
+        </Alert>
+      ) : null}
+
+      {/* VERIFICATION WORKSPACE */}
+
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-6">
+
+        {/* MANUAL VERIFICATION FORM */}
+
+        <Card className="min-w-0 border-t-4 border-t-hazard">
+          <CardHeader
+            title={
+              <span className="flex min-w-0 items-center gap-2">
+                <Search
+                  className="size-[18px] shrink-0"
+                  aria-hidden="true"
+                />
+
+                Manual Verification
+              </span>
+            }
+            description="Enter the credentials provided in the original pass QR code."
+          />
+
+          <CardBody>
+            <form
+              method="get"
+              action="/admin/verify"
+              className="min-w-0 space-y-5"
+              autoComplete="off"
+            >
+              <div className="grid min-w-0 items-start gap-4 sm:grid-cols-[minmax(0,1fr)_130px]">
+
+                <Field
+                  label="Pass Number"
+                  htmlFor="n"
+                >
+                  <Input
+                    id="n"
+                    name="n"
+                    defaultValue={passNumber}
+                    placeholder="OMIE27-ME-0001"
+                    required
+                    spellCheck={false}
+                    autoCapitalize="characters"
+                    className="h-11 min-w-0 text-base sm:text-sm"
+                  />
+                </Field>
+
+                <Field
+                  label="Version"
+                  htmlFor="v"
+                >
+                  <Input
+                    id="v"
+                    name="v"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    step={1}
+                    defaultValue={versionInput}
+                    placeholder="1"
+                    required
+                    className="h-11 min-w-0 tabular text-base sm:text-sm"
+                  />
+                </Field>
+
+                <Field
+                  label="Verification Token (from QR)"
+                  htmlFor="t"
+                  className="min-w-0 sm:col-span-2"
+                >
+                  <Input
+                    id="t"
+                    name="t"
+                    defaultValue={token}
+                    placeholder="Enter the original QR verification token"
+                    required
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    className="h-11 min-w-0 font-mono text-base sm:text-sm"
+                  />
+
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-steel">
+                    Use the exact token embedded in the
+                    original pass. Tokens are specific to
+                    the pass and its version.
+                  </p>
+                </Field>
+              </div>
+
+              <div className="flex min-w-0 flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
+
+                <Button
+                  type="submit"
+                  variant="dark"
+                  className={cn(
+                    actionClass,
+                    "w-full sm:w-auto",
+                  )}
+                >
+                  <ShieldCheck
+                    className="size-4 shrink-0"
+                    aria-hidden="true"
+                  />
+
+                  Verify Pass
+                </Button>
+
+                <Link
+                  href="/admin/verify"
+                  className={cn(
+                    buttonVariants({
+                      variant: "outline",
+                    }),
+                    actionClass,
+                    "w-full sm:w-auto",
+                  )}
+                >
+                  <RotateCcw
+                    className="size-4 shrink-0"
+                    aria-hidden="true"
+                  />
+
+                  Clear Details
+                </Link>
+              </div>
+            </form>
+          </CardBody>
+        </Card>
+
+        {/* QR VERIFICATION GUIDE */}
+
+        <div className="min-w-0 space-y-5">
+          <Card className="min-w-0">
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <QrCode
+                    className="size-[18px] shrink-0"
+                    aria-hidden="true"
+                  />
+
+                  QR Code Verification
+                </span>
+              }
+            />
+
+            <CardBody>
+              <div className="mb-5 flex flex-col items-center rounded-[3px] border border-line bg-mist/40 px-4 py-6">
+
+                <div className="relative flex size-24 items-center justify-center rounded-[3px] border border-line bg-white">
+
+                  <span
+                    className="absolute left-0 top-0 size-4 border-l-2 border-t-2 border-hazard"
+                    aria-hidden="true"
+                  />
+
+                  <span
+                    className="absolute right-0 top-0 size-4 border-r-2 border-t-2 border-hazard"
+                    aria-hidden="true"
+                  />
+
+                  <span
+                    className="absolute bottom-0 left-0 size-4 border-b-2 border-l-2 border-hazard"
+                    aria-hidden="true"
+                  />
+
+                  <span
+                    className="absolute bottom-0 right-0 size-4 border-b-2 border-r-2 border-hazard"
+                    aria-hidden="true"
+                  />
+
+                  <ScanLine
+                    className="size-12 text-ink"
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <p className="mt-3 text-center text-xs font-semibold">
+                  Scan Original Pass QR Code
+                </p>
+
+                <p className="mt-1 text-center text-[11px] leading-relaxed text-steel">
+                  Use your phone&apos;s built-in camera
+                  or QR scanner.
+                </p>
+              </div>
+
+              <ol className="space-y-3.5">
+                {[
+                  "Sign in using an authorized organizer account.",
+                  "Open your phone camera and scan the pass QR code.",
+                  "Open the verification link displayed by your device.",
+                  "Review the verification result and pass details.",
+                ].map((step, index) => (
+                  <li
+                    key={step}
+                    className="flex min-w-0 items-start gap-3"
+                  >
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-[3px] bg-hazard text-xs font-bold text-ink">
+                      {index + 1}
+                    </span>
+
+                    <p className="min-w-0 pt-0.5 text-xs leading-relaxed text-ink-2">
+                      {step}
+                    </p>
+                  </li>
+                ))}
+              </ol>
             </CardBody>
           </Card>
-        ) : null}
+
+          {/* SECURITY INFORMATION */}
+
+          <Card className="min-w-0">
+            <CardBody>
+              <div className="flex items-start gap-3">
+
+                <ShieldCheck
+                  className="mt-0.5 size-5 shrink-0 text-ink"
+                  aria-hidden="true"
+                />
+
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold">
+                    Secure Verification
+                  </h3>
+
+                  <p className="mt-1.5 text-xs leading-relaxed text-steel">
+                    Pass verification is restricted to
+                    authorized organizer staff. Always
+                    verify the current pass status before
+                    permitting material movement or
+                    other authorized activity.
+                  </p>
+                </div>
+              </div>
+            </CardBody>
+          </Card>
+        </div>
+      </div>
+
+      {/* VERIFICATION NOTICE */}
+
+      <div className="flex min-w-0 items-start gap-3 rounded-[3px] border border-line bg-mist/30 p-3.5 sm:p-4">
+
+        <Info
+          className="mt-0.5 size-4 shrink-0 text-steel"
+          aria-hidden="true"
+        />
+
+        <p className="min-w-0 text-xs leading-relaxed text-steel">
+          A printed or downloaded pass should not be
+          treated as valid solely on its appearance.
+          Verify its current status through the organizer
+          portal. Follow venue safety and material
+          movement procedures at all times.
+        </p>
+      </div>
+
+      {/* FOOTER BRANDING */}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+
+        <div className="flex items-center gap-2 text-steel">
+          <Building2
+            className="size-3.5 shrink-0"
+            aria-hidden="true"
+          />
+
+          <span className="text-[11px] font-medium">
+            Futurex Exhibitor Connect
+          </span>
+        </div>
+
+        <span className="text-[11px] text-steel">
+          Organizer Pass Verification System
+        </span>
       </div>
     </div>
   );
