@@ -20,9 +20,11 @@ import {
 
 import { getSession } from "@/server/session";
 import { cn } from "@/lib/utils";
+import { safeVerifyReturn, withVerifyReturn } from "@/lib/verify-return";
 
 export const metadata: Metadata = {
   title: "Change Password",
+  referrer: "no-referrer",
 };
 
 export const dynamic = "force-dynamic";
@@ -36,11 +38,12 @@ const navigationClass = cn(
   "hover:bg-mist hover:text-ink",
 );
 
-export default async function ChangePasswordPage() {
+export default async function ChangePasswordPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const callbackUrl = safeVerifyReturn((await searchParams).callbackUrl);
   const session = await getSession();
 
   if (!session) {
-    redirect("/login");
+    redirect(withVerifyReturn("/login", callbackUrl));
   }
 
   const { actor, mustChangePassword } = session;
@@ -88,6 +91,7 @@ export default async function ChangePasswordPage() {
         <div className="min-w-0">
           <PasswordForm
             action={changePasswordAction}
+            callbackUrl={callbackUrl ?? undefined}
             withCurrent
             submitLabel="Change Password"
             email={actor.email}

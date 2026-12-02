@@ -37,6 +37,7 @@ interface PasswordFormProps {
   withCurrent?: boolean;
   submitLabel: string;
   email?: string;
+  callbackUrl?: string;
 }
 
 type PasswordInputProps = Omit<
@@ -118,6 +119,7 @@ export function PasswordForm({
   withCurrent,
   submitLabel,
   email,
+  callbackUrl,
 }: PasswordFormProps) {
   const [state, formAction] =
     useActionState(action, null);
@@ -137,6 +139,7 @@ export function PasswordForm({
       className="min-w-0 space-y-3.5"
       noValidate
     >
+      {callbackUrl ? <input type="hidden" name="callbackUrl" value={callbackUrl} /> : null}
       {state ? (
         <FormMessage state={state} />
       ) : null}

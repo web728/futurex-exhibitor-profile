@@ -1,4 +1,3 @@
-
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -18,6 +17,8 @@ import {
 } from "lucide-react";
 
 import { requireAdminPage } from "@/server/session";
+import AdminLayout from "@/app/admin/layout";
+import { verifyReturnFromParams } from "@/lib/verify-return";
 import { verifyPass } from "@/server/services/passes";
 
 import {
@@ -71,9 +72,8 @@ function getParam(
 export default async function VerifyPage({
   searchParams,
 }: VerifyPageProps) {
-  const actor = await requireAdminPage();
-
   const sp = await searchParams;
+  const actor = await requireAdminPage({ returnTo: verifyReturnFromParams(sp) });
 
   const passNumber = getParam(sp.n);
   const versionInput = getParam(sp.v);
@@ -115,6 +115,7 @@ export default async function VerifyPage({
     "h-auto min-h-10 max-w-full gap-2 whitespace-normal px-4 py-2.5 text-sm leading-snug";
 
   return (
+    <AdminLayout>
     <div className="min-w-0 space-y-5 sm:space-y-6">
 
       {/* PAGE HEADER */}
@@ -718,5 +719,6 @@ export default async function VerifyPage({
         </span>
       </div>
     </div>
+    </AdminLayout>
   );
 }

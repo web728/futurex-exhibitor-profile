@@ -9,6 +9,7 @@ import { acceptInvite, changePassword, requestPasswordReset, resetPassword } fro
 import { requireActor } from "@/server/session";
 import { toActionError } from "@/server/errors";
 import type { FormState } from "@/components/form-bits";
+import { safeVerifyReturn, withVerifyReturn } from "@/lib/verify-return";
 
 async function ip() {
   const h = await headers();
@@ -25,8 +26,9 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   const email = String(formData.get("email") ?? "").slice(0, 254);
   const password = String(formData.get("password") ?? "").slice(0, 256);
   if (!email || !password) return { ok: false, error: "Enter your email and password." };
+  const redirectTo = safeVerifyReturn(formData.get("callbackUrl")) ?? "/";
   try {
-    await signIn("credentials", { email, password, redirectTo: "/" });
+    await signIn("credentials", { email, password, redirectTo });
     return { ok: true };
   } catch (e) {
     if (e instanceof CredentialsSignin) return { ok: false, error: LOGIN_MESSAGES[e.code] ?? LOGIN_MESSAGES.invalid };
@@ -90,10 +92,11 @@ export async function changePasswordAction(_prev: FormState, formData: FormData)
     return toActionError(e);
   }
   // Password change revokes all sessions (including this one); sign in again with the new password.
+  const callbackUrl = safeVerifyReturn(formData.get("callbackUrl"));
   try {
-    await signIn("credentials", { email, password, redirectTo: "/?pw=1" });
+    await signIn("credentials", { email, password, redirectTo: callbackUrl ?? "/?pw=1" });
   } catch (e) {
-    if (e instanceof AuthError) redirect("/login");
+    if (e instanceof AuthError) redirect(withVerifyReturn("/login", callbackUrl));
     throw e;
   }
   return { ok: true };

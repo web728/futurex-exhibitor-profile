@@ -8,6 +8,7 @@ import { Company, Membership, User, type UserDoc } from "@/server/models";
 import { getCurrentEvent } from "@/server/services/event";
 import { unauthenticated, forbidden } from "@/server/errors";
 import type { Actor } from "@/server/actor";
+import { withVerifyReturn } from "@/lib/verify-return";
 
 export interface SessionInfo {
   actor: Actor;
@@ -59,10 +60,10 @@ export async function requireExhibitorPage(): Promise<Actor> {
   return s.actor;
 }
 
-export async function requireAdminPage(opts: { superOnly?: boolean } = {}): Promise<Actor> {
+export async function requireAdminPage(opts: { superOnly?: boolean; returnTo?: string } = {}): Promise<Actor> {
   const s = await getSession();
-  if (!s) redirect("/login");
-  if (s.mustChangePassword) redirect("/account/password");
+  if (!s) redirect(withVerifyReturn("/login", opts.returnTo));
+  if (s.mustChangePassword) redirect(withVerifyReturn("/account/password", opts.returnTo));
   if (s.actor.role === "exhibitor") redirect("/portal");
   if (opts.superOnly && s.actor.role !== "super_admin") redirect("/admin?denied=1");
   return s.actor;

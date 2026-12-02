@@ -21,7 +21,7 @@ import {
   fieldError,
 } from "@/components/form-bits";
 
-export function LoginForm() {
+export function LoginForm({ callbackUrl }: { callbackUrl?: string } = {}) {
   const [state, action] = useActionState(
     loginAction,
     null,
@@ -39,6 +39,8 @@ export function LoginForm() {
       className="min-w-0 space-y-3.5"
       noValidate
     >
+      {callbackUrl ? <input type="hidden" name="callbackUrl" value={callbackUrl} /> : null}
+
       {/* Server response */}
       <FormMessage state={state} />
 

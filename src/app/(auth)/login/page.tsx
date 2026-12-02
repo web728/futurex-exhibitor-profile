@@ -4,14 +4,16 @@ import type { Metadata } from "next";
 import { AuthFrame } from "@/components/auth-frame";
 import { Alert } from "@/components/ui";
 import { LoginForm } from "./login-form";
+import { safeVerifyReturn } from "@/lib/verify-return";
 
 export const metadata: Metadata = {
   title: "Sign In",
+  referrer: "no-referrer",
 };
 
 interface LoginPageProps {
   searchParams: Promise<
-    Record<string, string | undefined>
+    Record<string, string | string[] | undefined>
   >;
 }
 
@@ -53,7 +55,7 @@ export default async function LoginPage({
           </Alert>
         ) : null}
 
-        <LoginForm />
+        <LoginForm callbackUrl={safeVerifyReturn(sp.callbackUrl) ?? undefined} />
       </div>
     </AuthFrame>
   );
