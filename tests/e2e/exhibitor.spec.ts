@@ -79,11 +79,21 @@ test.describe("exhibitor portal", () => {
     await expect(page.getByText(/to be announced/i)).toHaveCount(0);
   });
 
-  test("exit gate pass is locked before clearance", async ({ page }) => {
+  test("exit gate pass can be submitted before clearance but PDF is unavailable", async ({ page }) => {
     await login(page, USERS.shell);
     await page.goto("/portal/passes/exit");
-    await expect(page.getByText(/Available after dues clearance/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Prepare Exit Gate Pass" })).toHaveCount(0);
+    await expect(page.getByText("Dues clearance pending")).toBeVisible();
+    await page.getByRole("button", { name: "Prepare Exit Gate Pass" }).click();
+    await expect(page).toHaveURL(/\/portal\/passes\/[a-f0-9]{24}$/);
+    await page.getByLabel("Item 1 description", { exact: true }).fill("Display pump");
+    await page.getByLabel("Item 1 quantity", { exact: true }).fill("1");
+    await page.getByLabel("Item 1 unit", { exact: true }).fill("pcs");
+    await page.getByRole("button", { name: "Submit for Approval" }).click();
+    await expect(page.getByText("Submitted for organizer approval.")).toBeVisible();
+    const id = new URL(page.url()).pathname.split("/").pop();
+    expect((await page.request.get(`/api/passes/${id}/pdf`)).status()).toBe(400);
+    await page.goto("/portal/documents");
+    await expect(page.getByRole("link", { name: "Open Authorization Form" })).toBeVisible();
   });
 
   test("exhibitor cannot open admin pages or other companies' data", async ({ page }) => {

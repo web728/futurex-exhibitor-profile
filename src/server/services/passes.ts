@@ -134,8 +134,7 @@ export async function ensureExitPass(actor: Actor) {
   if (actor.role !== "exhibitor") throw forbidden();
   const companyId = resolveCompanyId(actor);
   const eventId = oid(actor.eventId);
-  const clearance = await Clearance.findOne({ eventId, companyId }).lean<ClearanceDoc>();
-  if (!clearance?.exitReleased?.value) throw forbidden("The exit pass is locked until the organizer confirms dues clearance and releases it.");
+  // Preparation is independent of clearance; only approval releases a valid pass.
   const entry = await Pass.findOne({ eventId, companyId, type: "material_entry" }).lean<PassDoc>();
   const prefill: PassDraft = { ...emptyDraft(), items: toDraftItems(toItems(entry?.submitted)), vehicleNumber: "", driverName: "", driverPhone: "" };
   return createPass(actor, "exit", prefill);
@@ -156,12 +155,11 @@ async function loadOwnPass(actor: Actor, passId: string): Promise<PassDoc> {
 async function assertExitStillReleased(pass: PassDoc) {
   if (pass.type !== "exit") return;
   const c = await Clearance.findOne({ eventId: pass.eventId, companyId: pass.companyId }).lean<ClearanceDoc>();
-  if (!c?.exitReleased?.value) throw forbidden("The exit pass is locked until the organizer releases it.");
+  if (!c?.exitReleased?.value) throw forbidden("Confirm dues clearance and release the exit pass before approving it.");
 }
 
 export async function savePassDraft(actor: Actor, passId: string, raw: unknown, expectedDocVersion: number) {
   const pass = await loadOwnPass(actor, passId);
-  await assertExitStillReleased(pass);
   const parsed = passDraftSchema.safeParse(raw);
   if (!parsed.success) throw invalid(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
   const res = await Pass.updateOne({ _id: pass._id, docVersion: expectedDocVersion }, { $set: { draft: parsed.data, draftSavedAt: new Date() }, $inc: { docVersion: 1 } });
@@ -175,6 +173,12 @@ async function computeWarnings(pass: PassDoc, draft: PassDraft) {
   return reconcilePassItems(toItems(entry?.submitted), toItems(draft));
 }
 
+/** Reconcile the submitted exit revision against the latest submitted entry list. */
+export async function submittedExitWarnings(pass: PassDoc) {
+  if (pass.type !== "exit" || !pass.submitted) return [];
+  return computeWarnings(pass, pass.submitted as PassDraft);
+}
+
 export async function previewExitWarnings(actor: Actor, passId: string) {
   const pass = await getPass(actor, passId);
   return computeWarnings(pass, (pass.draft ?? pass.submitted) as PassDraft);
@@ -182,7 +186,6 @@ export async function previewExitWarnings(actor: Actor, passId: string) {
 
 export async function submitPass(actor: Actor, passId: string, expectedDocVersion: number) {
   const pass = await loadOwnPass(actor, passId);
-  await assertExitStillReleased(pass);
   if (pass.docVersion !== expectedDocVersion) throw conflict();
   const parsed = passDraftSchema.safeParse(pass.draft ?? {});
   if (!parsed.success) throw invalid(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
@@ -251,14 +254,16 @@ export async function reviewPass(actor: Actor, passId: string, decision: "approv
   if (pass.status !== "submitted") throw badRequest("Only submitted passes can be reviewed.");
   if (pass.version !== version) throw conflict("A newer version was submitted. Review the latest version.");
   if (decision !== "approved" && !reason.trim()) throw invalid([{ path: "reason", message: "Reason is required." }]);
-  if (pass.type === "exit") await assertExitStillReleased(pass);
+  if (decision === "approved" && pass.type === "exit") await assertExitStillReleased(pass);
+  // Entry details may have been submitted or revised after the exit submission.
+  const warnings = decision === "approved" && pass.type === "exit" ? await submittedExitWarnings(pass) : null;
   const nonce = decision === "approved" ? randomToken(16) : null;
   const res = await Pass.updateOne(
     { _id: pass._id, docVersion: pass.docVersion, version },
     {
       $set:
         decision === "approved"
-          ? { status: "approved", approvedVersion: version, approvedAt: new Date(), approvedBy: oid(actor.userId), approvedByName: actor.name, verifyNonce: nonce, reviewReason: reason.trim() }
+          ? { status: "approved", approvedVersion: version, approvedAt: new Date(), approvedBy: oid(actor.userId), approvedByName: actor.name, verifyNonce: nonce, reviewReason: reason.trim(), ...(warnings !== null ? { warnings } : {}) }
           : { status: decision, reviewReason: reason.trim(), verifyNonce: null, approvedVersion: null },
       $inc: { docVersion: 1 },
     },

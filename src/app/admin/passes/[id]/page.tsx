@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import { requireAdminPage } from "@/server/session";
-import { getPass } from "@/server/services/passes";
+import { getPass, submittedExitWarnings } from "@/server/services/passes";
 
 import {
   Approval,
@@ -123,7 +123,7 @@ export default async function AdminPassPage({
 
   // Fetch only the fields needed by this page.
   // Independent database queries execute concurrently.
-  const [company, history, versions] =
+  const [company, history, versions, warnings] =
     await Promise.all([
       Company.findById(pass.companyId, {
         legalName: 1,
@@ -149,6 +149,10 @@ export default async function AdminPassPage({
         )
         .sort({ revision: -1 })
         .lean(),
+
+      pass.type === "exit" && pass.status === "submitted"
+        ? submittedExitWarnings(pass)
+        : Promise.resolve(pass.warnings ?? []),
     ]);
 
   const data = (
@@ -279,13 +283,13 @@ export default async function AdminPassPage({
           </Alert>
         ) : null}
 
-        {pass.warnings?.length ? (
+        {warnings.length ? (
           <Alert
             tone="warn"
             title="Differences from Material Entry Pass"
           >
             <ul className="mt-2 space-y-2.5">
-              {pass.warnings.map((warning, index) => (
+              {warnings.map((warning, index) => (
                 <li
                   key={index}
                   className="min-w-0 rounded-[3px] border border-hazard/20 bg-white/50 px-3 py-2.5"

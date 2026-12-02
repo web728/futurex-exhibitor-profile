@@ -109,23 +109,53 @@ describe("entry pass lifecycle and QR", () => {
 });
 
 describe("exit pass", () => {
-  it("is locked until organizer + contractor dues are confirmed and exit released; prefilled with reconciliation warnings", async () => {
+  it("allows submission before clearance, but requires release for approval; prefills entry items", async () => {
     const e = await makeExhibitor(admin);
     const entry = await ensureEntryPass(e);
     await submitted(e, entry._id.toString(), { items });
-    await expect(ensureExitPass(e)).rejects.toThrow(/locked/);
     expect((await getCompanyPasses(e)).exitUnlocked).toBe(false);
     await expect(setClearance(admin, e.companyId!, "exitReleased", true)).rejects.toThrow(/organizer dues/);
-    await setClearance(admin, e.companyId!, "organizerDues", true, "Cleared at site office");
-    await expect(setClearance(admin, e.companyId!, "exitReleased", true)).rejects.toThrow(/contractor dues/);
-    await setClearance(admin, e.companyId!, "contractorDues", false, "No contractor services", true);
-    await setClearance(admin, e.companyId!, "exitReleased", true);
     const exit = await ensureExitPass(e);
     expect(exit.passNumber).toMatch(/-EX-/);
     expect(exit.draft.items.map((i) => i.description)).toEqual(["Slurry pump", "Brochures"]);
     const res = await submitted(e, exit._id.toString(), { items: [{ ...items[0] }, { ...items[1], qty: "4" }, { description: "Sample kit", qty: "1", unit: "pcs", serial: "", remarks: "" }] });
     expect(res.warnings.map((w) => w.kind).sort()).toEqual(["not_on_entry", "quantity_differs"]);
-    await reviewPass(admin, exit._id.toString(), "approved", 1, "Brochures distributed");
-    expect((await Pass.findById(exit._id).lean())!.status).toBe("approved");
+    const pending = (await Pass.findById(exit._id).lean())!;
+    expect(pending.status).toBe("submitted");
+    expect(verificationPath(pending)).toBeNull();
+    expect((await verifyPass(admin, pending.passNumber, 1, "a".repeat(40))).valid).toBe(false);
+    await expect(reviewPass(admin, exit._id.toString(), "approved", 1, "")).rejects.toThrow(/clearance/i);
+    await reviewPass(admin, exit._id.toString(), "changes_requested", 1, "Confirm transport");
+    await submitted(e, exit._id.toString(), { items });
+    await reviewPass(admin, exit._id.toString(), "rejected", 2, "Update material details");
+    await submitted(e, exit._id.toString(), { items });
+    await setClearance(admin, e.companyId!, "organizerDues", true, "Cleared at site office");
+    await expect(setClearance(admin, e.companyId!, "exitReleased", true)).rejects.toThrow(/contractor dues/);
+    await setClearance(admin, e.companyId!, "contractorDues", false, "No contractor services", true);
+    await setClearance(admin, e.companyId!, "exitReleased", true);
+    await reviewPass(admin, exit._id.toString(), "approved", 3, "");
+    const approved = (await Pass.findById(exit._id).lean())!;
+    expect(approved.status).toBe("approved");
+    const qr = qrParts(verificationPath(approved)!);
+    expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(true);
+  });
+
+  it("allows exit first and reconciles against an entry submitted later", async () => {
+    const e = await makeExhibitor(admin);
+    const other = await makeExhibitor(admin);
+    const exit = await ensureExitPass(e);
+    expect(exit.draft.items).toEqual([]);
+    expect((await ensureExitPass(e))._id.toString()).toBe(exit._id.toString());
+    await expect(savePassDraft(other, exit._id.toString(), { items }, exit.docVersion)).rejects.toThrow();
+    await expect(ensureExitPass(admin)).rejects.toThrow();
+    const first = await submitted(e, exit._id.toString(), { items });
+    expect(first.warnings).toHaveLength(items.length);
+    const entry = await ensureEntryPass(e);
+    await submitted(e, entry._id.toString(), { items });
+    await setClearance(admin, e.companyId!, "organizerDues", true);
+    await setClearance(admin, e.companyId!, "contractorDues", true);
+    await setClearance(admin, e.companyId!, "exitReleased", true);
+    await reviewPass(admin, exit._id.toString(), "approved", 1, "");
+    expect((await Pass.findById(exit._id).lean())!.warnings).toEqual([]);
   });
 });

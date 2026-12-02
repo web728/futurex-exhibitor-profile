@@ -26,7 +26,7 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
     throw e;
   }
   const passes = await getCompanyPasses(actor);
-  const exitLocked = pass.type === "exit" && !passes.exitUnlocked;
+  const exitClearancePending = pass.type === "exit" && !passes.exitUnlocked;
   const draft = passDraftSchema.parse(pass.draft ?? {}) as PassDraft;
   const entryItems = pass.type === "exit" ? ((passes.entry?.submitted as PassDraft | null)?.items ?? []) : undefined;
   return (
@@ -66,8 +66,8 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
           {pass.revokedReason}
         </Alert>
       ) : null}
-      {exitLocked ? <Alert tone="warn" className="mb-6" title="Exit Gate Pass is currently locked." /> : null}
-      <PassEditor passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} readOnly={exitLocked} entryItems={entryItems} />
+      {exitClearancePending ? <Alert tone="info" className="mb-6" title="Dues clearance pending">You can save and submit your exit pass now. Final approval requires organizer clearance.</Alert> : null}
+      <PassEditor passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={entryItems} />
     </>
   );
 }

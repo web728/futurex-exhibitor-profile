@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireExhibitorPage } from "@/server/session";
 import { documentAvailability } from "@/server/services/clearance";
 import { Badge, PageHeader, Table, Td, Th } from "@/components/ui";
@@ -14,7 +15,7 @@ export default async function DocumentsPage() {
   const { documents } = await documentAvailability(actor.eventId, actor.companyId!);
   return (
     <>
-      <PageHeader title="Documents" />
+      <PageHeader title="Documents" description="Submit your stall possession details at any time before the deadline. Official documents become available after organizer approval or release." />
       <Table>
         <thead>
           <tr>
@@ -43,7 +44,11 @@ export default async function DocumentsPage() {
                     </a>
                   </span>
                 ) : (
-                  <span className="text-steel">—</span>
+                  d.kind === "possession" ? (
+                    <Link href="/portal/possession" className="underline underline-offset-4">Open Authorization Form</Link>
+                  ) : (
+                    <span className="text-steel">Awaiting organizer release</span>
+                  )
                 )}
               </Td>
             </tr>

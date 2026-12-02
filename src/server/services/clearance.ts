@@ -48,7 +48,7 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
   await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable });
 
   if (value && field === "exitReleased") {
-    await notifyCompany(eventId, cid, { title: "Exit pass unlocked", body: "Dues clearance is confirmed. You can now prepare and submit your exit pass.", link: "/portal/passes", key: `exit-released:${cid}:${now.getTime()}` });
+    await notifyCompany(eventId, cid, { title: "Exit pass clearance confirmed", body: "Dues clearance is confirmed. If you have already submitted your exit pass, the organizer can now approve it. Otherwise, submit your details for approval.", link: "/portal/passes", key: `exit-released:${cid}:${now.getTime()}` });
   }
   if (value && field === "bonafideReleased") {
     await notifyCompany(eventId, cid, { title: "Bonafide exhibitor certificate available", body: "Your bonafide exhibitor certificate can now be downloaded from the portal.", link: "/portal/documents", key: `bonafide:${cid}:${now.getTime()}` });

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Lock } from "lucide-react";
 import { requireExhibitorPage } from "@/server/session";
 import { getCompanyPasses } from "@/server/services/passes";
 import { Alert, PageHeader } from "@/components/ui";
@@ -15,16 +14,15 @@ export default async function ExitPassPage() {
   const { exit, exitUnlocked } = await getCompanyPasses(actor);
   return (
     <>
-      <PageHeader title={PASS_TYPE_LABELS.exit} actions={exitUnlocked && !exit ? <CreatePassButton type="exit" label="Prepare Exit Gate Pass" /> : null} />
-      {!exitUnlocked ? (
-        <Alert tone="info">
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <Lock className="size-4" aria-hidden /> Available after dues clearance is confirmed by the organizers.
-          </span>
-        </Alert>
-      ) : (
+      <PageHeader title={PASS_TYPE_LABELS.exit} actions={!exit ? <CreatePassButton type="exit" label="Prepare Exit Gate Pass" /> : null} />
+      <div className="min-w-0 space-y-4">
+        {!exitUnlocked ? (
+          <Alert tone="info" title="Dues clearance pending">
+            You can prepare and submit your exit pass now. Final approval and the official pass require organizer clearance.
+          </Alert>
+        ) : null}
         <PassTable passes={exit ? [exit] : []} />
-      )}
+      </div>
     </>
   );
 }
