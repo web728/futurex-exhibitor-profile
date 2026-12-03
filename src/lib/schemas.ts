@@ -13,6 +13,7 @@ import {
 } from "./constants";
 import { wordCount, validateFascia, isEmail } from "./text";
 import { safeHttpsUrl } from "./sanitize";
+import { normalizeSocialLink, type SocialPlatform } from "./social-links";
 
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/i, { error: "Invalid id" });
 const str = (max: number) => z.string().max(max, { error: `Maximum ${max} characters` });
@@ -42,6 +43,11 @@ const addressSchema = z.object({
 });
 export type Address = z.infer<typeof addressSchema>;
 
+const socialLink = (platform: SocialPlatform) =>
+  str(2048).trim().refine((value) => normalizeSocialLink(platform, value) !== null, {
+    error: "Enter a valid HTTPS profile link for this platform.",
+  }).transform((value) => normalizeSocialLink(platform, value) ?? "").optional();
+
 export const profileSchema = z
   .object({
     legalName: str(200).trim().min(2, { error: "Legal company name is required" }),
@@ -49,6 +55,12 @@ export const profileSchema = z
     address: addressSchema.refine((a) => a.line1.trim() && a.city.trim(), { error: "Address line 1 and city are required" }),
     country: str(80).trim().min(2, { error: "Country is required" }),
     website: optStr(300),
+    socialLinks: z.object({
+      facebook: socialLink("facebook"),
+      linkedin: socialLink("linkedin"),
+      instagram: socialLink("instagram"),
+      twitter: socialLink("twitter"),
+    }).optional(),
     contact: z.object({
       name: str(120).trim().min(2, { error: "Contact name is required" }),
       designation: optStr(120),

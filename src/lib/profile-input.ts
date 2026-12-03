@@ -1,4 +1,5 @@
 import type { ProfileInput } from "./schemas";
+import type { SocialLinks } from "./social-links";
 
 interface CompanyLike {
   legalName: string;
@@ -6,6 +7,7 @@ interface CompanyLike {
   address?: { line1?: string; line2?: string; city?: string; state?: string; postalCode?: string } | null;
   country: string;
   website: string;
+  socialLinks?: SocialLinks | null;
   contact?: { name?: string; designation?: string; phone?: string; email?: string } | null;
   gstin: string;
   iec: string;
@@ -22,6 +24,12 @@ export function toProfileInput(c: CompanyLike): ProfileInput {
     address: addr(c.address),
     country: c.country || "India",
     website: c.website,
+    socialLinks: {
+      facebook: c.socialLinks?.facebook ?? "",
+      linkedin: c.socialLinks?.linkedin ?? "",
+      instagram: c.socialLinks?.instagram ?? "",
+      twitter: c.socialLinks?.twitter ?? "",
+    },
     contact: { name: c.contact?.name ?? "", designation: c.contact?.designation ?? "", phone: c.contact?.phone ?? "", email: c.contact?.email ?? "" },
     gstin: c.gstin,
     iec: c.iec,

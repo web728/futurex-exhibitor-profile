@@ -88,10 +88,32 @@ export async function renderPassPdf(pass: PassDoc): Promise<Buffer> {
       { title: "Reviewed Differences from Material Entry Pass" },
     );
   }
-  font(doc, "Body").fontSize(7.5).fillColor(BRAND.grey);
-  doc.text(pdfText(`Valid only while the QR code verifies for version ${pass.version}. Any later revision or revocation invalidates this pass.`));
-  decoratePages(doc, PASS_TYPE_LABELS[pass.type], event?.shortName);
-  return docToBuffer(doc);
+doc.moveDown(0.8);
+
+const noteX = doc.page.margins.left;
+const noteWidth =
+  doc.page.width -
+  doc.page.margins.left -
+  doc.page.margins.right;
+
+font(doc, "Body")
+  .fontSize(8)
+  .fillColor(BRAND.grey)
+  .text(
+    pdfText(
+      "Note: This pass is valid only after organizer approval and QR verification. Any changes to the submitted details require fresh approval and a new QR code. The previous pass will no longer be valid."
+    ),
+    noteX,
+    doc.y,
+    {
+      width: noteWidth,
+      align: "left",
+      lineGap: 2,
+    }
+  );
+
+decoratePages(doc, PASS_TYPE_LABELS[pass.type], event?.shortName);
+return docToBuffer(doc);
 }
 
 export async function renderPossessionPdf(eventId: PassDoc["eventId"], companyId: PassDoc["companyId"], number: string | null): Promise<Buffer> {

@@ -42,7 +42,7 @@ const FONT_FILES = {
 
 export const LOGOS = {
   event: existing(
-    path.join(process.cwd(), "public/brand/5th-Odisha-mining.png"),
+    path.join(process.cwd(), "public/brand/event-logo.png"),
   ),
   organizer: existing(
     path.join(process.cwd(), "public/brand/organizer-logo.png"),

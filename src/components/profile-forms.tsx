@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Building2, MapPin, UserRound, Save, LoaderCircle, ShieldCheck } from "lucide-react";
+import { Building2, MapPin, UserRound, Save, LoaderCircle, ShieldCheck, Share2, ExternalLink } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Alert, Badge, Button, Checkbox, Field, Input, Select } from "@/components/ui";
 import { saveStallAction, setConsentAction, setOptOutAction, updateProfileAction } from "@/app/actions/portal";
 import { profileSchema, type ProfileInput } from "@/lib/schemas";
+import { SOCIAL_PLATFORMS, normalizeSocialLink } from "@/lib/social-links";
 import { SCHEMES, SCHEME_LABELS } from "@/lib/constants";
 import { getPath } from "@/components/modules/module-frame";
 
@@ -99,6 +100,25 @@ export function ProfileForm({ initial, version, companyId }: { initial: ProfileI
           <Input id="iec" className="uppercase" maxLength={10} {...form.register("iec")} />
         </Field>
       </div>
+      </section>
+      <section className={sectionClass}>
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><Share2 className="size-4 text-steel" aria-hidden="true" /> Social Media Links</h3>
+        <div className="grid min-w-0 gap-3.5 sm:grid-cols-2">
+          {SOCIAL_PLATFORMS.map(({ key, label, placeholder }) => {
+            const path = `socialLinks.${key}` as const;
+            const saved = normalizeSocialLink(key, initial.socialLinks?.[key] ?? "");
+            return (
+              <Field key={key} label={label} htmlFor={`social-${key}`} error={err(path)}>
+                <Input id={`social-${key}`} inputMode="url" placeholder={placeholder} maxLength={2048} spellCheck={false} autoCapitalize="none" {...form.register(path)} />
+                {companyId && saved ? (
+                  <a href={saved} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex max-w-full items-center gap-1.5 break-all text-xs text-steel underline underline-offset-2">
+                    Open {label} <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ) : null}
+              </Field>
+            );
+          })}
+        </div>
       </section>
       <section className={sectionClass}>
         <h3 className="flex items-center gap-2 text-sm font-semibold"><MapPin className="size-4 text-steel" aria-hidden="true" /> Company Address</h3>

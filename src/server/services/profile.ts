@@ -75,6 +75,9 @@ export async function updateProfile(actor: Actor, input: ProfileInput & { compan
     address: p.address,
     country: p.country,
     website,
+    ...(p.socialLinks === undefined ? {} : {
+      socialLinks: { ...current.socialLinks, ...Object.fromEntries(Object.entries(p.socialLinks).filter(([, value]) => value !== undefined)) },
+    }),
     contact: { ...p.contact, email: p.contact.email.toLowerCase() },
     gstin: p.gstin,
     iec: p.iec,

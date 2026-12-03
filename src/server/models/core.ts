@@ -298,6 +298,7 @@ export interface CompanyDoc {
   address: AddressDoc;
   country: string;
   website: string;
+  socialLinks?: import("@/lib/social-links").SocialLinks;
   contact: { name: string; designation: string; phone: string; email: string };
   gstin: string;
   iec: string;
@@ -335,6 +336,12 @@ const companySchema = new Schema<CompanyDoc>(
     address: { type: addressSchema, default: () => ({}) },
     country: { type: String, default: "India" },
     website: { type: String, default: "" },
+    socialLinks: {
+      facebook: { type: String, default: "" },
+      linkedin: { type: String, default: "" },
+      instagram: { type: String, default: "" },
+      twitter: { type: String, default: "" },
+    },
     contact: {
       name: { type: String, default: "" },
       designation: { type: String, default: "" },
