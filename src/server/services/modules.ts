@@ -411,7 +411,7 @@ async function loadOrCreateSub(ctx: Ctx, module: ModuleKey, actor: Actor): Promi
   const sub = await ModuleSubmission.findOneAndUpdate(
     { eventId: ctx.eventId, companyId: ctx.companyId, module },
     { $setOnInsert: { status: "not_started", version: 0, revision: 0, lastActorRole: actor.role } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   ).lean<ModuleSubmissionDoc>();
   return sub!;
 }
@@ -589,7 +589,7 @@ export async function revokeUnlock(actor: Actor, unlockId: string) {
   const u = await FormUnlock.findOneAndUpdate(
     { _id: oid(unlockId), eventId: oid(actor.eventId), revokedAt: null },
     { $set: { revokedAt: new Date(), revokedBy: oid(actor.userId) } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean<FormUnlockDoc>();
   if (!u) throw notFound();
   await audit(actor, "module.unlock_revoked", { type: "module", id: u.module, companyId: u.companyId }, { unlockId });

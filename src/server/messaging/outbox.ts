@@ -85,7 +85,7 @@ export async function processOutbox(
         ],
       },
       { $set: { status: "processing", lockedUntil: new Date(now.getTime() + LOCK_MS) }, $inc: { attempts: 1 } },
-      { sort: { nextAttemptAt: 1 }, new: true, lean: true },
+      { sort: { nextAttemptAt: 1 }, returnDocument: "after", lean: true },
     ).lean<OutboxDoc>();
     if (!msg) break;
     result.processed++;

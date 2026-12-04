@@ -16,7 +16,7 @@ import { notifyAdmins, notifyCompany } from "./notify";
 
 export async function nextPassNumber(event: Pick<EventDoc, "_id" | "passPrefix">, type: PassType): Promise<{ passNumber: string; seq: number }> {
   const code = PASS_TYPE_CODES[type];
-  const c = await Counter.findOneAndUpdate({ _id: `${event._id.toString()}:${code}` }, { $inc: { seq: 1 } }, { upsert: true, new: true }).lean();
+  const c = await Counter.findOneAndUpdate({ _id: `${event._id.toString()}:${code}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" }).lean();
   const seq = c!.seq;
   return { passNumber: `${event.passPrefix}-${code}-${String(seq).padStart(4, "0")}`, seq };
 }

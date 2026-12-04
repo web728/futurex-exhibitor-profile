@@ -63,7 +63,7 @@ async function ensureDocumentNumber(eventId: Types.ObjectId, companyId: Types.Ob
   const existing = await Clearance.findOne({ eventId, companyId }, { documentNumbers: 1 }).lean<ClearanceDoc>();
   if (existing?.documentNumbers?.[kind]) return existing.documentNumbers[kind]!;
   const event = await Event.findById(eventId, { passPrefix: 1 }).lean<EventDoc>();
-  const c = await Counter.findOneAndUpdate({ _id: `${eventId.toString()}:${DOC_CODES[kind]}` }, { $inc: { seq: 1 } }, { upsert: true, new: true }).lean();
+  const c = await Counter.findOneAndUpdate({ _id: `${eventId.toString()}:${DOC_CODES[kind]}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" }).lean();
   const number = `${event?.passPrefix ?? "DOC"}-${DOC_CODES[kind]}-${String(c!.seq).padStart(4, "0")}`;
   // Set only if still unset; under a race the first writer wins and the other counter value is simply skipped.
   await Clearance.updateOne({ eventId, companyId, [`documentNumbers.${kind}`]: null }, { $set: { [`documentNumbers.${kind}`]: number } });
