@@ -11,6 +11,7 @@ import {
   Membership,
   ModuleSubmission,
   Notification,
+  Outbox,
   Pass,
   Revision,
   Stall,
@@ -229,14 +230,47 @@ export async function inviteStatus(userId: Types.ObjectId) {
 export async function requestPasswordReset(emailRaw: string, ip = "unknown"): Promise<void> {
   const email = normalizeEmail(String(emailRaw ?? ""));
   if (!isEmail(email)) return;
+  const trace = sha256Hex(email).slice(0, 16);
   try {
     await consumeRateLimit("reset", email, 5, 3600);
     await consumeRateLimit("reset-ip", ip, 20, 3600);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof AppError) || error.code !== "rate_limited") throw error;
+    console.info("[auth:reset] rate_limited", { trace });
     return; // never reveal anything
   }
-  const user = await User.findOne({ email, status: "active" }).lean<UserDoc>();
-  if (!user) return;
+  const user = await User.findOne({ email, status: { $in: ["active", "invited"] } }).lean<UserDoc>();
+  if (!user) {
+    console.info("[auth:reset] no_eligible_account", { trace });
+    return;
+  }
+  // An invited exhibitor has no password yet. Only recover an existing valid
+  // invitation; never recreate an invitation deliberately revoked or withheld by admin.
+  if (user.status === "invited") {
+    if (user.role !== "exhibitor") return;
+    const membership = await Membership.findOne({ userId: user._id }).lean();
+    if (!membership || !(await Company.exists({ _id: membership.companyId, eventId: membership.eventId, status: "active" }))) {
+      console.info("[auth:reset] invited_account_unavailable", { trace });
+      return;
+    }
+    const token = await AuthToken.findOne({ userId: user._id, type: "invite", usedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 }).lean<AuthTokenDoc>();
+    if (!token) {
+      console.info("[auth:reset] no_valid_invitation_admin_resend_required", { trace });
+      return;
+    }
+    const key = `invite:${token.tokenHash}`;
+    // Reuse the original link. Pending/processing messages retain their current lease/backoff.
+    const message = await Outbox.findOne({ idempotencyKey: key, userId: user._id, to: user.email }).select("_id status").lean();
+    if (!message) {
+      console.info("[auth:reset] invitation_outbox_missing_admin_resend_required", { trace });
+      return;
+    }
+    await Outbox.updateOne({ _id: message._id, status: { $in: ["sent", "simulated", "failed", "skipped"] } }, { $set: { status: "pending", attempts: 0, nextAttemptAt: new Date(), lockedUntil: null, lastError: "", providerMessageId: "", deliveredAt: null } });
+    await audit(null, "auth.invite_recovery_requested", { type: "user", id: user._id }, {});
+    console.info("[auth:reset] invitation_recovery_queued", { trace });
+    await kickOutbox();
+    return;
+  }
   const { raw } = await issueToken("reset", user._id, null);
   const { text, html } = renderEmail({
     heading: "Reset your password",
@@ -246,6 +280,7 @@ export async function requestPasswordReset(emailRaw: string, ip = "unknown"): Pr
   });
   await enqueue({ channel: "email", to: user.email, subject: "Password reset – Futurex Exhibitor Connect", text, html, template: "reset", idempotencyKey: `reset:${sha256Hex(raw)}`, userId: user._id });
   await audit(null, "auth.reset_requested", { type: "user", id: user._id }, { ip });
+  console.info("[auth:reset] reset_queued", { trace });
   await kickOutbox();
 }
 

@@ -74,7 +74,8 @@ const rowClass = cn(
 const filters = [
   { value: "", label: "All" },
   { value: "pending", label: "Pending" },
-  { value: "sent", label: "Sent" },
+  { value: "processing", label: "Processing" },
+  { value: "sent", label: "Accepted" },
   { value: "simulated", label: "Simulated" },
   { value: "skipped", label: "Skipped" },
   { value: "failed", label: "Failed" },
@@ -347,6 +348,9 @@ export default async function CommunicationsPage({
       (filter) => filter.value === sp.status,
     )?.value ?? "";
 
+  const recipient = (typeof sp.recipient === "string" ? sp.recipient : "").trim().toLowerCase().slice(0, 254);
+  const template = sp.template === "invite" || sp.template === "reset" ? sp.template : "";
+
   // Fetch independent operations concurrently.
   const [
     companies,
@@ -375,6 +379,8 @@ export default async function CommunicationsPage({
 
     listOutbox(actor, {
       status: statusFilter || undefined,
+      recipient,
+      template,
       page,
     }),
   ]);
@@ -443,6 +449,8 @@ export default async function CommunicationsPage({
     targetPage = 1,
   ) {
     const params = new URLSearchParams();
+    if (recipient) params.set("recipient", recipient);
+    if (template) params.set("template", template);
 
     if (status) {
       params.set("status", status);
@@ -806,7 +814,7 @@ export default async function CommunicationsPage({
                       {String(
                         stat.channel,
                       ).replace(/_/g, " ")}{" "}
-                      {stat.status}:{" "}
+                      {stat.status === "sent" ? "accepted" : stat.status}:{" "}
 
                       <span className="tabular font-bold">
                         {stat.count}
@@ -816,6 +824,19 @@ export default async function CommunicationsPage({
                 </div>
               ) : null}
 
+              <form action="/admin/communications#delivery-log" method="get" className="grid min-w-0 gap-3 border-b border-line px-4 py-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_auto] lg:items-end sm:px-5">
+                {statusFilter ? <input type="hidden" name="status" value={statusFilter} /> : null}
+                <Field label="Recipient email" htmlFor="delivery-recipient">
+                  <Input id="delivery-recipient" name="recipient" type="email" defaultValue={recipient} placeholder="exhibitor@example.com" />
+                </Field>
+                <Field label="Email type" htmlFor="delivery-template">
+                  <Select id="delivery-template" name="template" defaultValue={template}>
+                    <option value="">All types</option><option value="invite">Invitation</option><option value="reset">Password reset</option>
+                  </Select>
+                </Field>
+                <button type="submit" className={buttonVariants({ variant: "dark", size: "sm" })}>Search</button>
+                <Link href="/admin/communications#delivery-log" className={buttonVariants({ variant: "outline", size: "sm" })}>Clear</Link>
+              </form>
               {/* Status filters */}
               <nav
                 aria-label="Delivery status filters"
@@ -930,7 +951,7 @@ export default async function CommunicationsPage({
                               aria-hidden="true"
                             />
 
-                            {message.status}
+                            {message.status === "sent" ? "Accepted" : message.status}
                           </Badge>
                         </Td>
 
@@ -945,6 +966,9 @@ export default async function CommunicationsPage({
                               </p>
                             ) : null}
 
+                            {message.providerMessageId ? <p className="break-all text-xs text-steel">Provider ID: {message.providerMessageId}</p> : null}
+                            {message.status === "sent" && message.deliveredAt ? <p className="text-xs text-steel">Accepted: {formatIST(message.deliveredAt)}</p> : null}
+                            {message.status === "pending" ? <p className="text-xs text-steel">Next attempt: {formatIST(message.nextAttemptAt)}</p> : null}
                             {message.lastError ? (
                               <details className="min-w-0">
                                 <summary

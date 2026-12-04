@@ -6,6 +6,8 @@ import type { FormState } from "@/components/form-bits";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/constants";
 import { parseISTLocal } from "@/lib/dates";
 import { badRequest } from "@/server/errors";
+import { assertAdmin, oid } from "@/server/actor";
+import { Outbox } from "@/server/models";
 import {
   commitImport,
   createAdmin,
@@ -29,7 +31,7 @@ import { acknowledgeFlags, setStallAdminFields } from "@/server/services/profile
 import { setClearance, type ClearanceField } from "@/server/services/clearance";
 import { reviewPass, revokePass } from "@/server/services/passes";
 import { sendAnnouncement, sendModuleReminder } from "@/server/services/announcements";
-import { processOutbox, retryOutboxMessage } from "@/server/messaging/outbox";
+import { kickOutbox, processOutbox, retryOutboxMessage } from "@/server/messaging/outbox";
 import { moveCatalogueItem, saveCatalogueItem, setCatalogueImage, updateDeadlines, updateEventSettings, updateList, updateRates, updateShellBands, updateTerms, updateVenue } from "@/server/services/config";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -197,10 +199,10 @@ export async function sendReminderAction(_p: FormState, fd: FormData) {
   );
 }
 export async function processOutboxAction(_p: FormState, _fd: FormData) {
-  return act(async () => processOutbox({ limit: 200 }), (r) => `Processed ${r.processed}: ${r.sent} sent, ${r.simulated} simulated (local adapter), ${r.skipped} skipped, ${r.retrying} retrying, ${r.failed} failed.`, ["/admin/communications"]);
+  return act(async (actor) => { assertAdmin(actor); return processOutbox({ limit: 200, budgetMs: 30_000 }); }, (r) => `Processed ${r.processed}: ${r.sent} sent, ${r.simulated} simulated (local adapter), ${r.skipped} skipped, ${r.retrying} retrying, ${r.failed} failed.`, ["/admin/communications"]);
 }
 export async function retryOutboxAction(id: string, _p: FormState, _fd: FormData) {
-  return act(async () => retryOutboxMessage(id), (ok) => (ok ? "Re-queued." : "Nothing to retry."), ["/admin/communications"]);
+  return act(async (actor) => { assertAdmin(actor); const message = await Outbox.exists({ _id: oid(id), $or: [{ eventId: oid(actor.eventId) }, { eventId: null }] }); if (!message) return false; const ok = await retryOutboxMessage(id); if (ok) await kickOutbox(); return ok; }, (ok) => (ok ? "Re-queued." : "Nothing to retry."), ["/admin/communications"]);
 }
 
 // ---------------------------------------------------------------------------

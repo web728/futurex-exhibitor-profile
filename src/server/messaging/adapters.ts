@@ -342,6 +342,9 @@ export class DisabledWhatsAppAdapter
 export function emailAdapterFromEnv(
   e: NodeJS.ProcessEnv = process.env,
 ): EmailAdapter {
+  if (e.NODE_ENV === "production" && !e.EMAIL_PROVIDER?.trim()) {
+    throw new Error("EMAIL_PROVIDER must be configured explicitly in production.");
+  }
   const provider = (
     e.EMAIL_PROVIDER || "local"
   )

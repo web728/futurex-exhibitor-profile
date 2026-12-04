@@ -42,9 +42,14 @@ export async function logoutAction() {
 }
 
 export async function forgotPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  await connectDb();
-  await requestPasswordReset(String(formData.get("email") ?? "").slice(0, 254), await ip());
-  return { ok: true, message: "If an active account exists for that email, a reset link has been sent. It expires in 60 minutes." };
+  try {
+    await connectDb();
+    await requestPasswordReset(String(formData.get("email") ?? "").slice(0, 254), await ip());
+    return { ok: true, message: "If your account is eligible, an email with instructions will be sent. Check your spam folder and use the latest link." };
+  } catch (error) {
+    console.error("[auth:reset] request failed", { errorType: error instanceof Error ? error.name : "UnknownError" });
+    return { ok: false, error: "Unable to process the request right now. Please try again later." };
+  }
 }
 
 export async function resetPasswordAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {

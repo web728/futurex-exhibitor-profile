@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
-import { Company, Outbox, Notification, CatalogueItem } from "@/server/models";
+import { AuthToken, Company, Outbox, Notification, CatalogueItem } from "@/server/models";
 import { generateReport } from "@/server/reports/render";
 import { REPORTS } from "@/server/reports/definitions";
 import { getModuleView, saveDraft, submitModule } from "@/server/services/modules";
 import { enqueue, processOutbox, retryOutboxMessage } from "@/server/messaging/outbox";
 import { AiSenseWhatsAppAdapter, type EmailAdapter } from "@/server/messaging/adapters";
+import { createExhibitorAccount } from "@/server/services/accounts";
 import { sendAnnouncement } from "@/server/services/announcements";
 import { setCommsOptOut } from "@/server/services/profile";
 import { uploadAsset } from "@/server/services/assets";
@@ -97,6 +98,18 @@ describe("reports", () => {
 });
 
 describe("communications", () => {
+  it("does not deliver an expired invitation even if the queue is retried", async () => {
+    const account = await createExhibitorAccount(admin, { email: "expired-queue@example.com", companyName: "Expired queue Ltd" });
+    await AuthToken.updateMany({ userId: account.userId, type: "invite" }, { $set: { expiresAt: new Date(0) } });
+    const recipients: string[] = [];
+    const adapter: EmailAdapter = { name: "test", send: async (message) => { recipients.push(message.to); return { status: "simulated", provider: "test", providerMessageId: "test-id" }; } };
+    await processOutbox({ email: adapter, limit: 500 });
+    const message = await Outbox.findOne({ userId: account.userId, template: "invite" }).lean();
+    expect(message?.status).toBe("failed");
+    expect(message?.lastError).toMatch(/expired, used or replaced/);
+    expect(recipients).not.toContain("expired-queue@example.com");
+  });
+
   it("enqueue is idempotent; local adapter reports simulated, never sent", async () => {
     expect(await enqueue({ channel: "email", to: "x@example.com", text: "hi", template: "t", idempotencyKey: "idem-1" })).toBe(true);
     expect(await enqueue({ channel: "email", to: "x@example.com", text: "hi", template: "t", idempotencyKey: "idem-1" })).toBe(false);

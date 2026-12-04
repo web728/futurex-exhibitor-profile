@@ -67,6 +67,29 @@ beforeAll(async () => {
 // ==============================================
 
 describe("invitations", () => {
+  it("recovers a valid invitation through forgot password without bypassing revocation", async () => {
+    const account = await createExhibitorAccount(admin, { email: "recover-invite@example.com", companyName: "Recover Invite Ltd" });
+    const raw = await tokenFromOutbox("recover-invite@example.com", "invite");
+    await Outbox.updateOne({ to: "recover-invite@example.com", template: "invite" }, { $set: { status: "failed", attempts: 5 } });
+    await requestPasswordReset("recover-invite@example.com", "8.8.8.8");
+    const recovered = await Outbox.findOne({ to: "recover-invite@example.com", template: "invite" }).lean();
+    expect(recovered).toMatchObject({ status: "pending", attempts: 0 });
+    expect(await tokenFromOutbox("recover-invite@example.com", "invite")).toBe(raw);
+    expect(await Outbox.countDocuments({ to: "recover-invite@example.com" })).toBe(1);
+    expect((await User.findById(account.userId).lean())?.status).toBe("invited");
+    await revokeInvite(admin, account.userId);
+    await Outbox.updateOne({ _id: recovered!._id }, { $set: { status: "failed" } });
+    await requestPasswordReset("recover-invite@example.com", "8.8.8.8");
+    expect((await Outbox.findById(recovered!._id).lean())?.status).toBe("failed");
+    expect(await AuthToken.countDocuments({ userId: account.userId, type: "invite" })).toBe(1);
+  });
+
+  it("does not generate an invitation for an account created without sending one", async () => {
+    const account = await createExhibitorAccount(admin, { email: "no-invite-recovery@example.com", companyName: "No Invite Ltd" }, { sendInvite: false });
+    await requestPasswordReset("no-invite-recovery@example.com", "8.8.4.4");
+    expect(await Outbox.countDocuments({ userId: account.userId })).toBe(0);
+  });
+
   it(
     "stores only a hash, expires after 72h, is single use",
     async () => {

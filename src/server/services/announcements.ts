@@ -159,16 +159,18 @@ export async function listAnnouncements(actor: Actor, limit = 50) {
 
 export async function outboxStats(actor: Actor, announcementId?: string) {
   assertAdmin(actor);
-  const match: Record<string, unknown> = { eventId: oid(actor.eventId) };
+  const match: Record<string, unknown> = announcementId ? { eventId: oid(actor.eventId) } : { $or: [{ eventId: oid(actor.eventId) }, { eventId: null }] };
   if (announcementId) match.announcementId = oid(announcementId);
   const rows = await Outbox.aggregate<{ _id: { channel: string; status: string }; n: number }>([{ $match: match }, { $group: { _id: { channel: "$channel", status: "$status" }, n: { $sum: 1 } } }]);
   return rows.map((r) => ({ channel: r._id.channel, status: r._id.status, count: r.n }));
 }
 
-export async function listOutbox(actor: Actor, filter: { status?: string; page?: number }) {
+export async function listOutbox(actor: Actor, filter: { status?: string; page?: number; recipient?: string; template?: string }) {
   assertAdmin(actor);
   const q: Record<string, unknown> = { $or: [{ eventId: oid(actor.eventId) }, { eventId: null }] };
   if (filter.status && ["pending", "processing", "sent", "simulated", "failed", "skipped"].includes(filter.status)) q.status = filter.status;
+  if (filter.recipient) q.to = filter.recipient.trim().toLowerCase().slice(0, 254);
+  if (filter.template === "invite" || filter.template === "reset") q.template = filter.template;
   const page = Math.max(1, filter.page ?? 1);
   const [items, total] = await Promise.all([
     Outbox.find(q, { html: 0, text: 0 }).sort({ createdAt: -1 }).skip((page - 1) * 50).limit(50).lean(),
