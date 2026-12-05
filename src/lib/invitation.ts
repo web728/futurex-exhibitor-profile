@@ -2,7 +2,7 @@
 export const INVITATION_WIDTH = 1080;
 export const INVITATION_HEIGHT = 1350;
 export const INVITATION_TEMPLATE = "/brand/invite.png";
-export const LOGO_BOX = { x: 265, y: 72, width: 550, height: 180 } as const;
+export const LOGO_BOX = { x: 220, y: 54, width: 640, height: 220 } as const;
 
 export function invitationFilename(company: string): string {
   const first = company.trim().split(/\s+/)[0] || "COMPANY";
