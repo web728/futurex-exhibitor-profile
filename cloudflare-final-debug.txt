@@ -1,0 +1,4058 @@
+]633;E;for file in "src/instrumentation.ts" "src/auth.ts" "src/app/actions/auth.ts" "src/server/services/accounts.ts" "src/server/session.ts" "src/server/security/crypto.ts" "src/app/api/health/route.ts" "src/server/messaging/outbox.ts" "src/lib/text.ts" "src/lib/schemas.ts" "src/server/reports/render.ts" "src/server/reports/definitions.ts" "next.config.ts" "open-next.config.ts"\x3b do   printf '\\n\\n========== %s ==========\\n\\n' "$file"\x3b   cat "$file"\x3b done > cloudflare-final-debug.txt;0142717d-2eba-4342-a322-bddff9424c22]633;C
+
+========== src/instrumentation.ts ==========
+
+/**
+ * Runs once when the Node.js server starts: applies pending idempotent data migrations so existing
+ * databases pick up schema/content changes without a reset. Failures are logged, never fatal.
+ */
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.SKIP_MIGRATIONS === "true" || !process.env.MONGODB_URI) return;
+  try {
+    const mongoose = (await import("mongoose")).default;
+    const g = globalThis as { __mongooseConn?: Promise<typeof mongoose> };
+    g.__mongooseConn ??= mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10_000, maxPoolSize: 20 });
+    await g.__mongooseConn;
+    const { runMigrations } = await import("./server/migrations");
+    await runMigrations((m) => console.log(m));
+  } catch (err) {
+    console.error("[migrate] startup migration failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+
+========== src/auth.ts ==========
+
+
+import NextAuth, {
+  CredentialsSignin,
+  type DefaultSession,
+} from "next-auth";
+
+import Credentials from "next-auth/providers/credentials";
+
+import { connectDb } from "@/server/db";
+
+import {
+  authenticate,
+  LoginError,
+} from "@/server/services/accounts";
+
+// ==============================================
+// AUTH TYPES
+// ==============================================
+
+declare module "next-auth" {
+  interface User {
+    role?: string;
+    sv?: number;
+  }
+
+  interface Session {
+    user: {
+      id: string;
+      role: string;
+      sv: number;
+    } & DefaultSession["user"];
+  }
+}
+
+declare module "@auth/core/jwt" {
+  interface JWT {
+    uid?: string;
+    role?: string;
+    sv?: number;
+  }
+}
+
+// ==============================================
+// LOGIN ERRORS
+// ==============================================
+
+class InvalidLogin extends CredentialsSignin {
+  code = "invalid";
+}
+
+class LockedLogin extends CredentialsSignin {
+  code = "locked";
+}
+
+class RateLimitedLogin extends CredentialsSignin {
+  code = "rate_limited";
+}
+
+// ==============================================
+// CLIENT IP
+// ==============================================
+
+function clientIp(request: Request): string {
+  const forwarded =
+    request.headers.get("x-forwarded-for");
+
+  return (
+    forwarded?.split(",")[0] ??
+    request.headers.get("x-real-ip") ??
+    "unknown"
+  )
+    .trim()
+    .slice(0, 64);
+}
+
+// ==============================================
+// SAFE SERVER ERROR LOGGING
+// ==============================================
+
+function errorName(error: unknown): string {
+  return error instanceof Error
+    ? error.name
+    : "UnknownError";
+}
+
+// ==============================================
+// AUTH.JS CONFIGURATION
+// ==============================================
+
+export const {
+  handlers,
+  auth,
+  signIn,
+  signOut,
+} = NextAuth({
+  trustHost: true,
+
+  secret: process.env.AUTH_SECRET,
+
+  session: {
+    strategy: "jwt",
+
+    maxAge: 8 * 60 * 60,
+
+    updateAge: 30 * 60,
+  },
+
+  pages: {
+    signIn: "/login",
+
+    error: "/login",
+  },
+
+  providers: [
+    Credentials({
+      credentials: {
+        email: {
+          label: "Email",
+          type: "email",
+        },
+
+        password: {
+          label: "Password",
+          type: "password",
+        },
+      },
+
+      async authorize(credentials, request) {
+        const email = String(
+          credentials?.email ?? "",
+        )
+          .trim()
+          .toLowerCase();
+
+        // Never trim or modify the password.
+        const password = String(
+          credentials?.password ?? "",
+        );
+
+        if (
+          !email ||
+          !password ||
+          password.length > 256
+        ) {
+          console.warn(
+            "[auth] Invalid credential input",
+          );
+
+          throw new InvalidLogin();
+        }
+
+        // --------------------------------------
+        // Database connectivity
+        // --------------------------------------
+
+        try {
+          await connectDb();
+        } catch (error) {
+          console.error(
+            "[auth] Database connection failed",
+            {
+              errorType: errorName(error),
+            },
+          );
+
+          throw error;
+        }
+
+        // --------------------------------------
+        // Credentials verification
+        // --------------------------------------
+
+        try {
+          const user = await authenticate(
+            email,
+            password,
+            clientIp(request),
+          );
+
+          return {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            sv: user.sv,
+          };
+        } catch (error) {
+          if (error instanceof LoginError) {
+            console.warn(
+              "[auth] Authentication rejected",
+              {
+                reason: error.reason,
+              },
+            );
+
+            if (error.reason === "locked") {
+              throw new LockedLogin();
+            }
+
+            if (
+              error.reason === "rate_limited"
+            ) {
+              throw new RateLimitedLogin();
+            }
+
+            throw new InvalidLogin();
+          }
+
+          console.error(
+            "[auth] Authentication service failed",
+            {
+              errorType: errorName(error),
+            },
+          );
+
+          // Unexpected infrastructure errors
+          // must not be treated as wrong passwords.
+          throw error;
+        }
+      },
+    }),
+  ],
+
+  callbacks: {
+    jwt({ token, user }) {
+      if (user) {
+        token.uid = user.id;
+
+        token.role = user.role;
+
+        token.sv = user.sv;
+      }
+
+      return token;
+    },
+
+    session({ session, token }) {
+      session.user.id = token.uid ?? "";
+
+      session.user.role = token.role ?? "";
+
+      session.user.sv = token.sv ?? 0;
+
+      return session;
+    },
+  },
+});
+
+
+========== src/app/actions/auth.ts ==========
+
+"use server";
+
+import { AuthError, CredentialsSignin } from "next-auth";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { signIn, signOut } from "@/auth";
+import { connectDb } from "@/server/db";
+import { acceptInvite, changePassword, requestPasswordReset, resetPassword } from "@/server/services/accounts";
+import { requireActor } from "@/server/session";
+import { toActionError } from "@/server/errors";
+import type { FormState } from "@/components/form-bits";
+
+async function ip() {
+  const h = await headers();
+  return (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "unknown").trim().slice(0, 64);
+}
+
+const LOGIN_MESSAGES: Record<string, string> = {
+  invalid: "Email or password is incorrect.",
+  locked: "Too many failed attempts. The account is locked for 15 minutes.",
+  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
+};
+
+export async function loginAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const email = String(formData.get("email") ?? "").slice(0, 254);
+  const password = String(formData.get("password") ?? "").slice(0, 256);
+  if (!email || !password) return { ok: false, error: "Enter your email and password." };
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/" });
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof CredentialsSignin) return { ok: false, error: LOGIN_MESSAGES[e.code] ?? LOGIN_MESSAGES.invalid };
+    if (e instanceof AuthError) return { ok: false, error: "Sign-in failed. Please try again." };
+    throw e; // NEXT_REDIRECT on success
+  }
+}
+
+export async function logoutAction() {
+  await signOut({ redirectTo: "/login" });
+}
+
+export async function forgotPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  await connectDb();
+  await requestPasswordReset(String(formData.get("email") ?? "").slice(0, 254), await ip());
+  return { ok: true, message: "If an active account exists for that email, a reset link has been sent. It expires in 60 minutes." };
+}
+
+export async function resetPasswordAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  try {
+    await connectDb();
+    await resetPassword(token, password);
+  } catch (e) {
+    return toActionError(e);
+  }
+  redirect("/login?reset=1");
+}
+
+export async function acceptInviteAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  let email: string;
+  try {
+    await connectDb();
+    ({ email } = await acceptInvite(token, password));
+  } catch (e) {
+    return toActionError(e);
+  }
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/" });
+  } catch (e) {
+    if (e instanceof AuthError) redirect("/login?activated=1");
+    throw e;
+  }
+  return { ok: true };
+}
+
+export async function changePasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const current = String(formData.get("current") ?? "");
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) return { ok: false, error: "Passwords do not match.", fieldErrors: [{ path: "confirm", message: "Passwords do not match." }] };
+  let email: string;
+  try {
+    await connectDb();
+    const actor = await requireActor({ allowPasswordChange: true });
+    email = actor.email;
+    await changePassword(actor, current, password);
+  } catch (e) {
+    return toActionError(e);
+  }
+  // Password change revokes all sessions (including this one); sign in again with the new password.
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/?pw=1" });
+  } catch (e) {
+    if (e instanceof AuthError) redirect("/login");
+    throw e;
+  }
+  return { ok: true };
+}
+
+
+========== src/server/services/accounts.ts ==========
+
+import { Types } from "mongoose";
+import ExcelJS from "exceljs";
+import {
+  Announcement,
+  Approval,
+  Asset,
+  AuthToken,
+  Clearance,
+  Company,
+  FormUnlock,
+  Membership,
+  ModuleSubmission,
+  Notification,
+  Pass,
+  Revision,
+  Stall,
+  User,
+  type AuthTokenDoc,
+  type CompanyDoc,
+  type UserDoc,
+} from "@/server/models";
+import { assertAdmin, assertSuperAdmin, oid, type Actor } from "@/server/actor";
+import { audit } from "@/server/audit";
+import { badRequest, conflict, forbidden, invalid, notFound, AppError } from "@/server/errors";
+import { burnPasswordCheck, checkPasswordPolicy, generateTemporaryPassword, hashPassword, randomToken, sha256Hex, verifyPassword } from "@/server/security/crypto";
+import { consumeRateLimit } from "@/server/security/rate-limit";
+import { enqueue, kickOutbox } from "@/server/messaging/outbox";
+import { renderEmail } from "@/server/messaging/templates";
+import { isEmail, normalizeEmail } from "@/lib/text";
+import { SCHEMES, SCHEME_LABELS, type Role, type Scheme } from "@/lib/constants";
+import { getConfig } from "./event";
+import { upsertStallInternal } from "./profile";
+import { getStorage } from "@/server/storage";
+
+export const INVITE_TTL_HOURS = 72;
+export const RESET_TTL_MINUTES = 60;
+const LOCK_AFTER_FAILURES = 10;
+const LOCK_MINUTES = 15;
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+export class LoginError extends Error {
+  constructor(public readonly reason: "invalid" | "locked" | "rate_limited") {
+    super(reason);
+  }
+}
+
+export interface AuthenticatedUser {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  sv: number;
+}
+
+export async function authenticate(emailRaw: string, password: string, ip = "unknown"): Promise<AuthenticatedUser> {
+  const email = normalizeEmail(String(emailRaw ?? ""));
+  if (!isEmail(email) || typeof password !== "string" || password.length === 0 || password.length > 256) {
+    console.warn("[auth:accounts] Invalid input");
+    throw new LoginError("invalid");
+  }
+  try {
+    await consumeRateLimit("login", `${email}|${ip}`, 10, 15 * 60);
+    await consumeRateLimit("login-ip", ip, 50, 15 * 60);
+  } catch (e) {
+    if (e instanceof AppError && e.code === "rate_limited") throw new LoginError("rate_limited");
+    throw e;
+  }
+  const user = await User.findOne({ email }).lean<UserDoc>();
+  if (!user || user.status !== "active" || !user.passwordHash) {
+    console.warn("[auth:accounts] Account unavailable");
+    await burnPasswordCheck(password);
+    throw new LoginError("invalid");
+  }
+  if (user.lockedUntil && user.lockedUntil > new Date()) throw new LoginError("locked");
+  let ok: boolean;
+  try {
+    ok = await verifyPassword(user.passwordHash, password);
+  } catch (error) {
+    console.error("[auth:accounts] Password verification failed", {
+      errorType: error instanceof Error ? error.name : "UnknownError",
+    });
+    throw error;
+  }
+  if (!ok) {
+    console.warn("[auth:accounts] Password mismatch");
+    const failed = user.failedLogins + 1;
+    const lock = failed >= LOCK_AFTER_FAILURES;
+    await User.updateOne(
+      { _id: user._id },
+      lock ? { $set: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } } : { $inc: { failedLogins: 1 } },
+    );
+    if (lock) await audit(null, "auth.account_locked", { type: "user", id: user._id }, { email });
+    throw new LoginError(lock ? "locked" : "invalid");
+  }
+  await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  return { id: user._id.toString(), email: user.email, name: user.name, role: user.role, sv: user.sessionVersion };
+}
+
+// ---------------------------------------------------------------------------
+// Tokens (invite / reset)
+// ---------------------------------------------------------------------------
+
+async function issueToken(type: "invite" | "reset", userId: Types.ObjectId, createdBy: Types.ObjectId | null) {
+  await AuthToken.updateMany({ userId, type, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  const raw = randomToken(32);
+  const ttlMs = type === "invite" ? INVITE_TTL_HOURS * 3600_000 : RESET_TTL_MINUTES * 60_000;
+  const expiresAt = new Date(Date.now() + ttlMs);
+  await AuthToken.create({
+    type,
+    userId,
+    tokenHash: sha256Hex(raw),
+    expiresAt,
+    createdBy,
+    purgeAt: new Date(expiresAt.getTime() + 30 * 86400_000),
+  });
+  return { raw, expiresAt };
+}
+
+async function findValidToken(type: "invite" | "reset", raw: string): Promise<AuthTokenDoc> {
+  if (typeof raw !== "string" || raw.length < 20 || raw.length > 100) throw badRequest("This link is invalid or has expired.");
+  const t = await AuthToken.findOne({ tokenHash: sha256Hex(raw), type }).lean<AuthTokenDoc>();
+  if (!t || t.usedAt || t.revokedAt || t.expiresAt <= new Date()) throw badRequest("This link is invalid or has expired.");
+  return t;
+}
+
+/** Atomically consume a token so it can only be used once even under concurrent requests. */
+async function consumeToken(id: Types.ObjectId) {
+  const r = await AuthToken.updateOne({ _id: id, usedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } }, { $set: { usedAt: new Date() } });
+  if (r.modifiedCount !== 1) throw badRequest("This link is invalid or has expired.");
+}
+
+export async function inspectInvite(raw: string): Promise<{ email: string; name: string }> {
+  const t = await findValidToken("invite", raw);
+  const u = await User.findById(t.userId).lean<UserDoc>();
+  if (!u || u.status === "deactivated") throw badRequest("This link is invalid or has expired.");
+  return { email: u.email, name: u.name };
+}
+
+async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "role">, raw: string, eventId: string | null) {
+  const portal = user.role === "exhibitor" ? "exhibitor portal" : "admin console";
+  const { text, html } = renderEmail({
+    heading: "You're invited to Futurex Exhibitor Connect",
+    paragraphs: [
+      `Hello ${user.name},`,
+      `An account has been created for you on the ${portal} of the 5th Odisha Mining & Infrastructure International Expo 2027.`,
+      `Use the button below to set your password. The link can be used once and expires in ${INVITE_TTL_HOURS} hours.`,
+    ],
+    cta: { label: "Set Your Password", path: `/invite/${raw}` },
+    footerNote: "If you did not expect this email, you can ignore it.",
+  });
+  await enqueue({
+    channel: "email",
+    to: user.email,
+    subject: "Your Futurex Exhibitor Connect invitation",
+    text,
+    html,
+    template: "invite",
+    idempotencyKey: `invite:${sha256Hex(raw)}`,
+    eventId,
+    userId: user._id,
+  });
+  await kickOutbox();
+}
+
+export async function acceptInvite(raw: string, password: string): Promise<{ email: string }> {
+  const t = await findValidToken("invite", raw);
+  const user = await User.findById(t.userId).lean<UserDoc>();
+  if (!user || user.status === "deactivated") throw badRequest("This link is invalid or has expired.");
+  const policy = checkPasswordPolicy(password, user.email);
+  if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
+  const passwordHash = await hashPassword(password);
+  await consumeToken(t._id);
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { passwordHash, status: "active", mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null }, $inc: { sessionVersion: 1 } },
+  );
+  await audit(null, "auth.invite_accepted", { type: "user", id: user._id }, { email: user.email });
+  return { email: user.email };
+}
+
+export async function resendInvite(actor: Actor, userId: string) {
+  assertAdmin(actor);
+  const user = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!user) throw notFound();
+  if (user.role !== "exhibitor") assertSuperAdmin(actor);
+  if (user.status === "deactivated") throw badRequest("Reactivate the account before re-inviting.");
+  const { raw, expiresAt } = await issueToken("invite", user._id, oid(actor.userId));
+  await sendInviteEmail(user, raw, actor.eventId);
+  await audit(actor, "account.invite_resent", { type: "user", id: user._id }, { email: user.email });
+  return { expiresAt };
+}
+
+export async function revokeInvite(actor: Actor, userId: string) {
+  assertAdmin(actor);
+  const u = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!u) throw notFound();
+  if (u.role !== "exhibitor") assertSuperAdmin(actor);
+  const r = await AuthToken.updateMany({ userId: oid(userId), type: "invite", usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await audit(actor, "account.invite_revoked", { type: "user", id: userId }, { revoked: r.modifiedCount });
+  return { revoked: r.modifiedCount };
+}
+
+export async function inviteStatus(userId: Types.ObjectId) {
+  const t = await AuthToken.findOne({ userId, type: "invite" }).sort({ createdAt: -1 }).lean<AuthTokenDoc>();
+  if (!t) return { state: "none" as const };
+  if (t.usedAt) return { state: "accepted" as const, at: t.usedAt };
+  if (t.revokedAt) return { state: "revoked" as const, at: t.revokedAt };
+  if (t.expiresAt <= new Date()) return { state: "expired" as const, at: t.expiresAt };
+  return { state: "pending" as const, expiresAt: t.expiresAt };
+}
+
+// ---------------------------------------------------------------------------
+// Password reset / change / temporary password
+// ---------------------------------------------------------------------------
+
+export async function requestPasswordReset(emailRaw: string, ip = "unknown"): Promise<void> {
+  const email = normalizeEmail(String(emailRaw ?? ""));
+  if (!isEmail(email)) return;
+  try {
+    await consumeRateLimit("reset", email, 5, 3600);
+    await consumeRateLimit("reset-ip", ip, 20, 3600);
+  } catch {
+    return; // never reveal anything
+  }
+  const user = await User.findOne({ email, status: "active" }).lean<UserDoc>();
+  if (!user) return;
+  const { raw } = await issueToken("reset", user._id, null);
+  const { text, html } = renderEmail({
+    heading: "Reset your password",
+    paragraphs: [`A password reset was requested for ${user.email}.`, `The link below can be used once and expires in ${RESET_TTL_MINUTES} minutes.`],
+    cta: { label: "Choose a New Password", path: `/reset-password/${raw}` },
+    footerNote: "If you did not request this, ignore this email – your password is unchanged.",
+  });
+  await enqueue({ channel: "email", to: user.email, subject: "Password reset – Futurex Exhibitor Connect", text, html, template: "reset", idempotencyKey: `reset:${sha256Hex(raw)}`, userId: user._id });
+  await audit(null, "auth.reset_requested", { type: "user", id: user._id }, { ip });
+  await kickOutbox();
+}
+
+export async function resetPassword(raw: string, password: string) {
+  const t = await findValidToken("reset", raw);
+  const user = await User.findById(t.userId).lean<UserDoc>();
+  if (!user || user.status !== "active") throw badRequest("This link is invalid or has expired.");
+  const policy = checkPasswordPolicy(password, user.email);
+  if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
+  const passwordHash = await hashPassword(password);
+  await consumeToken(t._id);
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { passwordHash, mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null }, $inc: { sessionVersion: 1 } },
+  );
+  await audit(null, "auth.password_reset", { type: "user", id: user._id }, {});
+  return { email: user.email };
+}
+
+export async function changePassword(actor: Actor, current: string, next: string) {
+  const user = await User.findById(oid(actor.userId)).lean<UserDoc>();
+  if (!user) throw notFound();
+  if (!(await verifyPassword(user.passwordHash, current))) throw invalid([{ path: "current", message: "Current password is incorrect." }]);
+  if (current === next) throw invalid([{ path: "password", message: "Choose a different password." }]);
+  const policy = checkPasswordPolicy(next, user.email);
+  if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { passwordHash: await hashPassword(next), mustChangePassword: false, passwordChangedAt: new Date() }, $inc: { sessionVersion: 1 } },
+  );
+  await audit(actor, "auth.password_changed", { type: "user", id: user._id });
+}
+
+/** Returns the plain temporary password ONCE for the admin to pass on securely. */
+export async function setTemporaryPassword(actor: Actor, userId: string): Promise<string> {
+  assertAdmin(actor);
+  const user = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!user) throw notFound();
+  if (user.role !== "exhibitor") assertSuperAdmin(actor);
+  if (user.status === "deactivated") throw badRequest("Account is deactivated.");
+  const temp = generateTemporaryPassword();
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { passwordHash: await hashPassword(temp), mustChangePassword: true, status: "active", failedLogins: 0, lockedUntil: null }, $inc: { sessionVersion: 1 } },
+  );
+  await AuthToken.updateMany({ userId: user._id, type: "invite", usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await audit(actor, "account.temporary_password_set", { type: "user", id: user._id }, { email: user.email });
+  return temp;
+}
+
+// ---------------------------------------------------------------------------
+// Exhibitor accounts (single + bulk)
+// ---------------------------------------------------------------------------
+
+export interface NewExhibitorInput {
+  email: string;
+  companyName?: string;
+  contactName?: string;
+  phone?: string;
+  stallNumber?: string;
+  hall?: string;
+  areaSqm?: string | number;
+  scheme?: string;
+}
+
+export interface ImportRow extends NewExhibitorInput {
+  rowNumber: number;
+}
+
+export interface PreviewRow {
+  rowNumber: number;
+  email: string;
+  companyName: string;
+  contactName: string;
+  phone: string;
+  stallNumber: string;
+  hall: string;
+  areaSqm: string;
+  scheme: Scheme | "";
+  errors: string[];
+  warnings: string[];
+}
+
+export function parseScheme(v: string | undefined | null): Scheme | "" | null {
+  const s = (v ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!s) return "";
+  if ((SCHEMES as readonly string[]).includes(s)) return s as Scheme;
+  if (["shell", "indoor_shell_scheme", "shell_scheme"].includes(s)) return "indoor_shell";
+  if (["bare", "indoor_bare_space", "raw", "indoor_raw"].includes(s)) return "indoor_bare";
+  if (["outdoor", "outdoor_bare_space", "outdoor_raw"].includes(s)) return "outdoor_bare";
+  return null;
+}
+
+/** Pasted list: one row per line, comma / tab / semicolon separated: email, company, stall, hall, area, scheme, contact, phone */
+export function parsePastedList(text: string): ImportRow[] {
+  return text
+    .split(/\r?\n/)
+    .map((line, i) => ({ line: line.trim(), i }))
+    .filter(({ line }) => line && !/^email\b/i.test(line))
+    .map(({ line, i }) => {
+      const parts = line.split(/\t|;|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((p) => p.trim().replace(/^"|"$/g, ""));
+      const [email = "", companyName = "", stallNumber = "", hall = "", areaSqm = "", scheme = "", contactName = "", phone = ""] = parts;
+      return { rowNumber: i + 1, email, companyName, stallNumber, hall, areaSqm, scheme, contactName, phone };
+    })
+    .slice(0, 2000);
+}
+
+const HEADER_MAP: Record<string, keyof NewExhibitorInput> = {
+  email: "email",
+  "login email": "email",
+  "account email": "email",
+  company: "companyName",
+  "company name": "companyName",
+  exhibitor: "companyName",
+  "stall": "stallNumber",
+  "stall no": "stallNumber",
+  "stall number": "stallNumber",
+  hall: "hall",
+  "hall/zone": "hall",
+  zone: "hall",
+  area: "areaSqm",
+  "area (m2)": "areaSqm",
+  "area (sqm)": "areaSqm",
+  "area m2": "areaSqm",
+  scheme: "scheme",
+  "contact name": "contactName",
+  contact: "contactName",
+  phone: "phone",
+  mobile: "phone",
+};
+
+function cellText(v: ExcelJS.CellValue): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object") {
+    if ("text" in v && typeof v.text === "string") return v.text;
+    if ("result" in v) return String(v.result ?? "");
+    if ("richText" in v) return v.richText.map((r) => r.text).join("");
+    if (v instanceof Date) return v.toISOString();
+    return "";
+  }
+  return String(v);
+}
+
+export async function parseImportXlsx(buf: Buffer): Promise<ImportRow[]> {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  } catch {
+    throw badRequest("Could not read the XLSX file. Use the provided template.");
+  }
+  const ws = wb.worksheets[0];
+  if (!ws) throw badRequest("The workbook has no sheets.");
+  const header = ws.getRow(1);
+  const cols: Partial<Record<keyof NewExhibitorInput, number>> = {};
+  header.eachCell((cell, col) => {
+    const key = HEADER_MAP[cellText(cell.value).trim().toLowerCase()];
+    if (key && !cols[key]) cols[key] = col;
+  });
+  if (!cols.email) throw badRequest("The first row must contain an 'Email' column header.");
+  const rows: ImportRow[] = [];
+  ws.eachRow((row, n) => {
+    if (n === 1 || rows.length >= 2000) return;
+    const get = (k: keyof NewExhibitorInput) => (cols[k] ? cellText(row.getCell(cols[k]!).value).trim() : "");
+    const r: ImportRow = {
+      rowNumber: n,
+      email: get("email"),
+      companyName: get("companyName"),
+      stallNumber: get("stallNumber"),
+      hall: get("hall"),
+      areaSqm: get("areaSqm"),
+      scheme: get("scheme"),
+      contactName: get("contactName"),
+      phone: get("phone"),
+    };
+    if (Object.entries(r).some(([k, v]) => k !== "rowNumber" && v)) rows.push(r);
+  });
+  return rows;
+}
+
+export async function importTemplateXlsx(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Exhibitors");
+  ws.columns = [
+    { header: "Email", key: "email", width: 32 },
+    { header: "Company name", key: "company", width: 36 },
+    { header: "Stall number", key: "stall", width: 14 },
+    { header: "Hall", key: "hall", width: 12 },
+    { header: "Area (m2)", key: "area", width: 12 },
+    { header: "Scheme", key: "scheme", width: 16 },
+    { header: "Contact name", key: "contact", width: 24 },
+    { header: "Phone", key: "phone", width: 18 },
+  ];
+  ws.getRow(1).font = { bold: true };
+  const notes = wb.addWorksheet("Instructions");
+  notes.addRow(["Fill one row per exhibiting company. Only Email is mandatory."]);
+  notes.addRow([`Scheme values: ${SCHEMES.map((s) => SCHEME_LABELS[s]).join(", ")}`]);
+  notes.addRow(["Area in square metres, max 2 decimals. Leave stall fields empty if the exhibitor will enter them."]);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export async function previewImport(actor: Actor, rows: ImportRow[]): Promise<{ rows: PreviewRow[]; valid: number; invalid: number }> {
+  assertAdmin(actor);
+  const eventId = oid(actor.eventId);
+  const seen = new Map<string, number>();
+  const emails = rows.map((r) => normalizeEmail(r.email ?? "")).filter(Boolean);
+  const existingUsers = new Set((await User.find({ email: { $in: emails } }, { email: 1 }).lean()).map((u) => u.email));
+  const existingStalls = await Stall.find({ eventId }, { stallKey: 1 }).lean();
+  const stallKeys = new Set(existingStalls.map((s) => s.stallKey));
+  const seenStalls = new Map<string, number>();
+  const out: PreviewRow[] = rows.map((r) => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const email = normalizeEmail(r.email ?? "");
+    if (!email) errors.push("Email is missing.");
+    else if (!isEmail(email)) errors.push("Email is not valid.");
+    else if (existingUsers.has(email)) errors.push("An account with this email already exists.");
+    else if (seen.has(email)) errors.push(`Duplicate of row ${seen.get(email)} in this list.`);
+    if (email && !seen.has(email)) seen.set(email, r.rowNumber);
+    const scheme = parseScheme(r.scheme);
+    if (scheme === null) errors.push(`Unknown scheme "${r.scheme}".`);
+    const area = String(r.areaSqm ?? "").trim();
+    if (area && !(/^\d{1,5}(\.\d{1,2})?$/.test(area) && Number(area) > 0)) errors.push("Area must be a positive number (max 2 decimals).");
+    const stallNumber = String(r.stallNumber ?? "").trim().toUpperCase();
+    const hall = String(r.hall ?? "").trim().toUpperCase();
+    const anyStall = stallNumber || hall || area || scheme;
+    if (anyStall && !(stallNumber && hall && area && scheme)) errors.push("Stall details are partial: provide stall number, hall, area and scheme together, or leave all empty.");
+    if (stallNumber && hall) {
+      const key = `${hall}|${stallNumber}`;
+      if (stallKeys.has(key)) warnings.push(`Stall ${stallNumber} in ${hall} is already assigned to another exhibitor (will be flagged).`);
+      if (seenStalls.has(key)) warnings.push(`Same stall as row ${seenStalls.get(key)} (will be flagged).`);
+      else seenStalls.set(key, r.rowNumber);
+    }
+    if (!String(r.companyName ?? "").trim()) warnings.push("Company name missing – the exhibitor will enter it in their profile.");
+    if ((r.companyName ?? "").length > 200) errors.push("Company name too long.");
+    return {
+      rowNumber: r.rowNumber,
+      email,
+      companyName: String(r.companyName ?? "").trim(),
+      contactName: String(r.contactName ?? "").trim().slice(0, 120),
+      phone: String(r.phone ?? "").trim().slice(0, 25),
+      stallNumber,
+      hall,
+      areaSqm: area,
+      scheme: scheme ?? "",
+      errors,
+      warnings,
+    };
+  });
+  const invalidCount = out.filter((r) => r.errors.length).length;
+  return { rows: out, valid: out.length - invalidCount, invalid: invalidCount };
+}
+
+export async function createExhibitorAccount(actor: Actor, input: NewExhibitorInput, opts: { sendInvite?: boolean } = {}) {
+  assertAdmin(actor);
+  const preview = await previewImport(actor, [{ ...input, rowNumber: 1 }]);
+  const row = preview.rows[0];
+  if (row.errors.length) throw invalid(row.errors.map((m) => ({ path: "email", message: m })), row.errors[0]);
+  return createFromPreviewRow(actor, row, opts.sendInvite ?? true);
+}
+
+async function createFromPreviewRow(actor: Actor, row: PreviewRow, sendInvite: boolean) {
+  const eventId = oid(actor.eventId);
+  const name = row.contactName || row.companyName || row.email;
+  let user;
+  try {
+    user = await User.create({ email: row.email, name, role: "exhibitor", status: "invited", createdBy: oid(actor.userId) });
+  } catch (e) {
+    if (e && typeof e === "object" && "code" in e && (e as { code: number }).code === 11000) throw conflict("An account with this email already exists.");
+    throw e;
+  }
+  let company;
+  try {
+    company = await Company.create({
+      eventId,
+      accountEmail: row.email,
+      legalName: row.companyName || `Pending profile (${row.email})`,
+      displayName: row.companyName || "",
+      contact: { name: row.contactName, designation: "", phone: row.phone, email: row.email },
+    });
+    await Membership.create({ eventId, userId: user._id, companyId: company._id });
+  } catch (e) {
+    // compensate: no orphan user without company
+    await User.deleteOne({ _id: user._id });
+    if (company) await Company.deleteOne({ _id: company._id });
+    throw e;
+  }
+  if (row.stallNumber && row.hall && row.areaSqm && row.scheme) {
+    await upsertStallInternal(eventId, company._id, { stallNumber: row.stallNumber, hall: row.hall, areaSqm: Number(row.areaSqm), scheme: row.scheme, zone: "" }, actor, true);
+  }
+  await Clearance.create({ eventId, companyId: company._id });
+  let inviteExpiresAt: Date | null = null;
+  if (sendInvite) {
+    const { raw, expiresAt } = await issueToken("invite", user._id, oid(actor.userId));
+    inviteExpiresAt = expiresAt;
+    await sendInviteEmail(user, raw, actor.eventId);
+  }
+  await audit(actor, "account.exhibitor_created", { type: "company", id: company._id, companyId: company._id }, { email: row.email, invite: sendInvite });
+  return { userId: user._id.toString(), companyId: company._id.toString(), inviteExpiresAt };
+}
+
+export async function commitImport(actor: Actor, rows: ImportRow[], sendInvite = true) {
+  assertAdmin(actor);
+  const preview = await previewImport(actor, rows);
+  const created: { rowNumber: number; email: string; companyId: string }[] = [];
+  const failed: { rowNumber: number; email: string; error: string }[] = [];
+  for (const r of preview.rows) {
+    if (r.errors.length) {
+      failed.push({ rowNumber: r.rowNumber, email: r.email, error: r.errors.join(" ") });
+      continue;
+    }
+    try {
+      const res = await createFromPreviewRow(actor, r, sendInvite);
+      created.push({ rowNumber: r.rowNumber, email: r.email, companyId: res.companyId });
+    } catch (e) {
+      failed.push({ rowNumber: r.rowNumber, email: r.email, error: e instanceof Error ? e.message : "Failed" });
+    }
+  }
+  await audit(actor, "account.bulk_import", { type: "event", id: actor.eventId }, { created: created.length, failed: failed.length });
+  return { created, failed };
+}
+
+// ---------------------------------------------------------------------------
+// Admin users & destructive actions (super admin)
+// ---------------------------------------------------------------------------
+
+export async function createAdmin(actor: Actor, input: { email: string; name: string; role: "admin" | "super_admin" }) {
+  assertSuperAdmin(actor);
+  const email = normalizeEmail(input.email);
+  if (!isEmail(email)) throw invalid([{ path: "email", message: "Enter a valid email." }]);
+  if (!input.name?.trim()) throw invalid([{ path: "name", message: "Name is required." }]);
+  if (input.role === "admin") {
+    const cfg = await getConfig(actor.eventId);
+    const count = await User.countDocuments({ role: "admin", status: { $ne: "deactivated" } });
+    if (count >= cfg.maxLimitedAdmins) throw badRequest(`The limit of ${cfg.maxLimitedAdmins} limited admins is reached. Deactivate one or raise the limit in settings.`);
+  }
+  if (await User.exists({ email })) throw conflict("An account with this email already exists.");
+  const user = await User.create({ email, name: input.name.trim().slice(0, 120), role: input.role, status: "invited", createdBy: oid(actor.userId) });
+  const { raw, expiresAt } = await issueToken("invite", user._id, oid(actor.userId));
+  await sendInviteEmail(user, raw, actor.eventId);
+  await audit(actor, "admin.created", { type: "user", id: user._id }, { email, role: input.role });
+  return { userId: user._id.toString(), expiresAt };
+}
+
+export async function setUserActive(actor: Actor, userId: string, active: boolean) {
+  assertSuperAdmin(actor);
+  if (userId === actor.userId) throw badRequest("You cannot deactivate your own account.");
+  const user = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!user) throw notFound();
+  if (!active && user.role === "super_admin") {
+    const others = await User.countDocuments({ role: "super_admin", status: "active", _id: { $ne: user._id } });
+    if (others === 0) throw badRequest("At least one active super admin is required.");
+  }
+  await User.updateOne(
+    { _id: user._id },
+    active
+      ? { $set: { status: user.passwordHash ? "active" : "invited", deactivatedAt: null } }
+      : { $set: { status: "deactivated", deactivatedAt: new Date() }, $inc: { sessionVersion: 1 } },
+  );
+  if (!active) await AuthToken.updateMany({ userId: user._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await audit(actor, active ? "account.reactivated" : "account.deactivated", { type: "user", id: user._id }, { email: user.email, role: user.role });
+}
+
+export async function revokeSessions(actor: Actor, userId: string) {
+  assertAdmin(actor);
+  const user = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!user) throw notFound();
+  if (user.role !== "exhibitor") assertSuperAdmin(actor);
+  await User.updateOne({ _id: user._id }, { $inc: { sessionVersion: 1 } });
+  await audit(actor, "account.sessions_revoked", { type: "user", id: user._id });
+}
+
+export async function setAdminRole(actor: Actor, userId: string, role: "admin" | "super_admin") {
+  assertSuperAdmin(actor);
+  if (userId === actor.userId) throw badRequest("You cannot change your own role.");
+  const user = await User.findById(oid(userId)).lean<UserDoc>();
+  if (!user || user.role === "exhibitor") throw notFound();
+  if (role === "admin" && user.role === "super_admin") {
+    const others = await User.countDocuments({ role: "super_admin", status: "active", _id: { $ne: user._id } });
+    if (others === 0) throw badRequest("At least one active super admin is required.");
+  }
+  await User.updateOne({ _id: user._id }, { $set: { role }, $inc: { sessionVersion: 1 } });
+  await audit(actor, "admin.role_changed", { type: "user", id: user._id }, { from: user.role, to: role });
+}
+
+export async function setCompanyCancelled(actor: Actor, companyId: string, cancelled: boolean, reason: string) {
+  assertSuperAdmin(actor);
+  if (cancelled && !reason.trim()) throw invalid([{ path: "reason", message: "Reason is required." }]);
+  const company = await Company.findOne({ _id: oid(companyId), eventId: oid(actor.eventId) }).lean<CompanyDoc>();
+  if (!company) throw notFound();
+  await Company.updateOne({ _id: company._id }, { $set: { status: cancelled ? "cancelled" : "active" }, $inc: { version: 1 } });
+  const members = await Membership.find({ eventId: company.eventId, companyId: company._id }).lean();
+  if (cancelled) await User.updateMany({ _id: { $in: members.map((m) => m.userId) } }, { $inc: { sessionVersion: 1 } });
+  await audit(actor, cancelled ? "company.cancelled" : "company.reinstated", { type: "company", id: company._id, companyId: company._id }, { reason });
+}
+
+/** Permanently delete a company and all its data for the event. Audit entries are retained. */
+export async function deleteCompanyData(actor: Actor, companyId: string, confirmation: string) {
+  assertSuperAdmin(actor);
+  const eventId = oid(actor.eventId);
+  const company = await Company.findOne({ _id: oid(companyId), eventId }).lean<CompanyDoc>();
+  if (!company) throw notFound();
+  if (confirmation.trim() !== company.accountEmail) throw invalid([{ path: "confirmation", message: "Type the account email exactly to confirm." }]);
+  const cid = company._id;
+  const assets = await Asset.find({ eventId, companyId: cid }).lean();
+  const storage = getStorage();
+  for (const a of assets) {
+    try {
+      await storage.delete(a.storageKey);
+    } catch {
+      /* continue; metadata removed below */
+    }
+  }
+  const members = await Membership.find({ eventId, companyId: cid }).lean();
+  await Promise.all([
+    Asset.deleteMany({ eventId, companyId: cid }),
+    ModuleSubmission.deleteMany({ eventId, companyId: cid }),
+    Revision.deleteMany({ eventId, companyId: cid }),
+    Approval.deleteMany({ eventId, companyId: cid }),
+    FormUnlock.deleteMany({ eventId, companyId: cid }),
+    Pass.deleteMany({ eventId, companyId: cid }),
+    Clearance.deleteMany({ eventId, companyId: cid }),
+    Notification.deleteMany({ eventId, companyId: cid }),
+    Stall.deleteMany({ eventId, companyId: cid }),
+    Membership.deleteMany({ eventId, companyId: cid }),
+    Announcement.updateMany({ eventId }, { $pull: { companyIds: cid } }),
+  ]);
+  for (const m of members) {
+    const otherMemberships = await Membership.countDocuments({ userId: m.userId });
+    if (otherMemberships === 0) {
+      await AuthToken.deleteMany({ userId: m.userId });
+      await User.deleteOne({ _id: m.userId, role: "exhibitor" });
+    }
+  }
+  await Company.deleteOne({ _id: cid });
+  await audit(actor, "company.deleted", { type: "company", id: cid, companyId: cid }, { legalName: company.legalName, email: company.accountEmail, assets: assets.length });
+}
+
+/**
+ * CLI bootstrap of the first super admin. Never uses a default password: either the operator pipes a
+ * password via stdin, or a single-use 72 h activation link is printed to the console.
+ */
+export async function bootstrapSuperAdmin(input: { email: string; name: string; password?: string }) {
+  const email = normalizeEmail(input.email);
+  if (!isEmail(email)) throw new Error("Invalid email");
+  if (await User.exists({ email })) throw new Error(`A user with ${email} already exists.`);
+  let user;
+  if (input.password) {
+    const policy = checkPasswordPolicy(input.password, email);
+    if (!policy.ok) throw new Error(policy.error);
+    user = await User.create({ email, name: input.name, role: "super_admin", status: "active", passwordHash: await hashPassword(input.password), passwordChangedAt: new Date() });
+  } else {
+    user = await User.create({ email, name: input.name, role: "super_admin", status: "invited" });
+  }
+  await audit(null, "system.bootstrap_super_admin", { type: "user", id: user._id }, { email, withPassword: !!input.password });
+  if (input.password) return { userId: user._id.toString(), activationPath: null };
+  const { raw } = await issueToken("invite", user._id, null);
+  return { userId: user._id.toString(), activationPath: `/invite/${raw}` };
+}
+
+export function assertNotSelf(actor: Actor, userId: string) {
+  if (actor.userId === userId) throw forbidden();
+}
+
+
+========== src/server/session.ts ==========
+
+import "server-only";
+import { cache } from "react";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
+import { connectDb } from "@/server/db";
+import { Company, Membership, User, type UserDoc } from "@/server/models";
+import { getCurrentEvent } from "@/server/services/event";
+import { unauthenticated, forbidden } from "@/server/errors";
+import type { Actor } from "@/server/actor";
+
+export interface SessionInfo {
+  actor: Actor;
+  mustChangePassword: boolean;
+}
+
+/**
+ * Resolve the signed-in principal for this request. The JWT alone is never trusted: the user must
+ * still be active, the session version must match (revocation), and exhibitors must have a
+ * membership in the current event for a non-cancelled company.
+ */
+export const getSession = cache(async (): Promise<SessionInfo | null> => {
+  const session = await auth();
+  const uid = session?.user?.id;
+  if (!uid || !/^[a-f0-9]{24}$/.test(uid)) return null;
+  await connectDb();
+  const user = await User.findById(uid).lean<UserDoc>();
+  if (!user || user.status !== "active" || user.sessionVersion !== session.user.sv) return null;
+  const event = await getCurrentEvent();
+  let companyId: string | null = null;
+  if (user.role === "exhibitor") {
+    const m = await Membership.findOne({ eventId: event._id, userId: user._id }).lean();
+    if (!m) return null;
+    const company = await Company.findById(m.companyId, { status: 1 }).lean();
+    if (!company || company.status === "cancelled") return null;
+    companyId = m.companyId.toString();
+  }
+  const h = await headers();
+  const ip = (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "").trim().slice(0, 64);
+  return {
+    actor: { userId: user._id.toString(), role: user.role, email: user.email, name: user.name, eventId: event._id.toString(), companyId, ip },
+    mustChangePassword: user.mustChangePassword,
+  };
+});
+
+/** For Server Actions / route handlers: throws instead of redirecting. */
+export async function requireActor(opts: { allowPasswordChange?: boolean } = {}): Promise<Actor> {
+  const s = await getSession();
+  if (!s) throw unauthenticated();
+  if (s.mustChangePassword && !opts.allowPasswordChange) throw forbidden("Change your temporary password first.");
+  return s.actor;
+}
+
+export async function requireExhibitorPage(): Promise<Actor> {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  if (s.mustChangePassword) redirect("/account/password");
+  if (s.actor.role !== "exhibitor") redirect("/admin");
+  return s.actor;
+}
+
+export async function requireAdminPage(opts: { superOnly?: boolean } = {}): Promise<Actor> {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  if (s.mustChangePassword) redirect("/account/password");
+  if (s.actor.role === "exhibitor") redirect("/portal");
+  if (opts.superOnly && s.actor.role !== "super_admin") redirect("/admin?denied=1");
+  return s.actor;
+}
+
+
+========== src/server/security/crypto.ts ==========
+
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { argon2idAsync } from "@noble/hashes/argon2.js";
+
+// Preserve the existing Argon2id v19 PHC format and cost parameters.
+const ARGON_OPTIONS = { p: 1, t: 2, m: 19456, dkLen: 32, version: 0x13 };
+const PREFIX = "$argon2id$v=19$m=19456,t=2,p=1$";
+
+function phcBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64").replace(/=+$/, "");
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await argon2idAsync(password, salt, ARGON_OPTIONS);
+  return `${PREFIX}${phcBase64(salt)}$${phcBase64(hash)}`;
+}
+
+export async function verifyPassword(
+  passwordHash: string | null | undefined,
+  password: string,
+): Promise<boolean> {
+  if (!passwordHash) return false;
+
+  // Only accept the exact format generated by this application's existing hasher.
+  // Unknown formats are operational errors, not incorrect passwords.
+  const match = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/.exec(passwordHash);
+  if (!match) throw new Error("Unsupported stored password hash format");
+
+  const salt = Buffer.from(match[1], "base64");
+  const expected = Buffer.from(match[2], "base64");
+  if (salt.length !== 16 || expected.length !== 32 || phcBase64(salt) !== match[1] || phcBase64(expected) !== match[2]) {
+    throw new Error("Invalid stored password hash encoding");
+  }
+
+  // Do not suppress runtime errors or count them as password failures.
+  const actual = await argon2idAsync(password, salt, ARGON_OPTIONS);
+  return timingSafeEqual(expected, actual);
+}
+
+/** Perform one equivalent-cost derivation for unknown users, without a shared promise. */
+export async function burnPasswordCheck(password: string) {
+  await argon2idAsync(password, randomBytes(16), ARGON_OPTIONS);
+}
+
+export function randomToken(bytes = 32): string {
+  return randomBytes(bytes).toString("base64url");
+}
+
+export function sha256Hex(input: string | Buffer): string {
+  return createHash("sha256").update(input).digest("hex");
+}
+
+export function safeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+}
+
+export interface PasswordPolicyResult {
+  ok: boolean;
+  error?: string;
+}
+
+const COMMON = new Set([
+  "password", "password123", "123456789", "qwertyuiop", "futurex123",
+  "exhibitor1", "admin12345", "welcome123", "odisha2027",
+]);
+
+export function checkPasswordPolicy(password: string, email?: string): PasswordPolicyResult {
+  if (typeof password !== "string" || password.length < 10) {
+    return { ok: false, error: "Password must be at least 10 characters." };
+  }
+  if (password.length > 128) {
+    return { ok: false, error: "Password must be at most 128 characters." };
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return { ok: false, error: "Use at least one letter and one number." };
+  }
+  if (COMMON.has(password.toLowerCase())) {
+    return { ok: false, error: "This password is too common." };
+  }
+  if (/^(.)\1+$/.test(password)) {
+    return { ok: false, error: "This password is too simple." };
+  }
+  if (email && password.toLowerCase().includes(email.split("@")[0].toLowerCase()) && email.split("@")[0].length >= 4) {
+    return { ok: false, error: "Password must not contain your email name." };
+  }
+  return { ok: true };
+}
+
+/** Human-friendly temporary password: four groups of four plus a guaranteed digit. */
+export function generateTemporaryPassword(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = randomBytes(16);
+  let out = "";
+  for (let i = 0; i < 16; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+    if (i % 4 === 3 && i < 15) out += "-";
+  }
+  return /\d/.test(out) ? out : `${out}7`;
+}
+
+
+========== src/app/api/health/route.ts ==========
+
+
+import mongoose from "mongoose";
+import { NextResponse } from "next/server";
+
+import { connectDb } from "@/server/db";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const headers = {
+    "Cache-Control":
+      "private, no-store, max-age=0",
+  };
+
+  try {
+    await connectDb();
+
+    const db = mongoose.connection.db;
+
+    if (
+      mongoose.connection.readyState !== 1 ||
+      !db
+    ) {
+      throw new Error(
+        "DatabaseConnectionUnavailable",
+      );
+    }
+
+    await db.admin().ping();
+
+    return NextResponse.json(
+      {
+        status: "ok",
+      },
+      {
+        status: 200,
+        headers,
+      },
+    );
+  } catch (error) {
+    console.error(
+      "[health] Database readiness failed",
+      {
+        errorType:
+          error instanceof Error
+            ? error.name
+            : "UnknownError",
+      },
+    );
+
+    return NextResponse.json(
+      {
+        status: "unavailable",
+      },
+      {
+        status: 503,
+        headers,
+      },
+    );
+  }
+}
+
+
+========== src/server/messaging/outbox.ts ==========
+
+import { Types } from "mongoose";
+import { Outbox, type OutboxDoc } from "@/server/models";
+import { emailAdapterFromEnv, whatsappAdapterFromEnv, type EmailAdapter, type WhatsAppAdapter } from "./adapters";
+
+export interface EnqueueInput {
+  channel: "email" | "whatsapp";
+  to: string;
+  subject?: string;
+  text: string;
+  html?: string;
+  category?: "transactional" | "marketing";
+  template: string;
+  idempotencyKey: string;
+  eventId?: string | Types.ObjectId | null;
+  companyId?: string | Types.ObjectId | null;
+  userId?: string | Types.ObjectId | null;
+  announcementId?: string | Types.ObjectId | null;
+}
+
+const toOid = (v: string | Types.ObjectId | null | undefined) => (v ? new Types.ObjectId(String(v)) : null);
+
+/** Insert once per idempotency key; a repeated enqueue is a no-op. Returns true when newly queued. */
+export async function enqueue(input: EnqueueInput): Promise<boolean> {
+  const res = await Outbox.updateOne(
+    { idempotencyKey: input.idempotencyKey },
+    {
+      $setOnInsert: {
+        channel: input.channel,
+        to: input.to,
+        subject: input.subject ?? "",
+        text: input.text,
+        html: input.html ?? "",
+        category: input.category ?? "transactional",
+        template: input.template,
+        idempotencyKey: input.idempotencyKey,
+        status: "pending",
+        attempts: 0,
+        nextAttemptAt: new Date(),
+        eventId: toOid(input.eventId),
+        companyId: toOid(input.companyId),
+        userId: toOid(input.userId),
+        announcementId: toOid(input.announcementId),
+      },
+    },
+    { upsert: true },
+  );
+  return res.upsertedCount === 1;
+}
+
+const MAX_ATTEMPTS = 5;
+const LOCK_MS = 2 * 60 * 1000;
+
+function backoffMs(attempt: number) {
+  return Math.min(60 * 60 * 1000, 30_000 * 2 ** (attempt - 1));
+}
+
+export interface ProcessResult {
+  processed: number;
+  sent: number;
+  simulated: number;
+  skipped: number;
+  failed: number;
+  retrying: number;
+}
+
+/**
+ * Claim and deliver due messages. Each message is claimed atomically so concurrent workers never
+ * double-send. Status is only set to `sent` when a real provider accepted the message.
+ */
+export async function processOutbox(
+  opts: { limit?: number; email?: EmailAdapter; whatsapp?: WhatsAppAdapter } = {},
+): Promise<ProcessResult> {
+  const email = opts.email ?? emailAdapterFromEnv();
+  const whatsapp = opts.whatsapp ?? whatsappAdapterFromEnv();
+  const limit = opts.limit ?? 50;
+  const result: ProcessResult = { processed: 0, sent: 0, simulated: 0, skipped: 0, failed: 0, retrying: 0 };
+
+  for (let i = 0; i < limit; i++) {
+    const now = new Date();
+    const msg = await Outbox.findOneAndUpdate(
+      {
+        $or: [
+          { status: "pending", nextAttemptAt: { $lte: now } },
+          { status: "processing", lockedUntil: { $lte: now } }, // recover crashed workers
+        ],
+      },
+      { $set: { status: "processing", lockedUntil: new Date(now.getTime() + LOCK_MS) }, $inc: { attempts: 1 } },
+      { sort: { nextAttemptAt: 1 }, new: true, lean: true },
+    ).lean<OutboxDoc>();
+    if (!msg) break;
+    result.processed++;
+    try {
+      const r =
+        msg.channel === "email"
+          ? await email.send({ to: msg.to, subject: msg.subject, text: msg.text, html: msg.html, idempotencyKey: msg.idempotencyKey })
+          : await whatsapp.send({ to: msg.to, text: msg.text, idempotencyKey: msg.idempotencyKey });
+      if (r.status === "skipped") {
+        await Outbox.updateOne({ _id: msg._id }, { $set: { status: "skipped", provider: r.provider, lastError: r.reason, lockedUntil: null } });
+        result.skipped++;
+      } else {
+        await Outbox.updateOne(
+          { _id: msg._id },
+          { $set: { status: r.status, provider: r.provider, providerMessageId: r.providerMessageId, deliveredAt: new Date(), lastError: "", lockedUntil: null } },
+        );
+        if (r.status === "sent") result.sent++;
+        else result.simulated++;
+      }    
+} catch (err) {
+  const error = err as {
+    message?: string;
+    code?: number | string;
+    response?: {
+      statusCode?: number;
+      body?: {
+        errors?: Array<{
+          message?: string;
+          field?: string;
+        }>;
+      };
+    };
+  };
+
+  const providerErrors = error.response?.body?.errors;
+
+  const message = (
+    providerErrors?.map((e) => e.message).filter(Boolean).join("; ") ||
+    error.message ||
+    "delivery error"
+  ).slice(0, 500);
+
+  console.error("[outbox] Delivery failed", {
+    channel: msg.channel,
+    messageId: String(msg._id),
+    attempt: msg.attempts,
+    code: error.code,
+    statusCode: error.response?.statusCode,
+    error: message,
+  });
+
+      if (msg.attempts >= MAX_ATTEMPTS) {
+        await Outbox.updateOne({ _id: msg._id }, { $set: { status: "failed", lastError: message, lockedUntil: null } });
+        result.failed++;
+      } else {
+        await Outbox.updateOne(
+          { _id: msg._id },
+          { $set: { status: "pending", lastError: message, lockedUntil: null, nextAttemptAt: new Date(Date.now() + backoffMs(msg.attempts)) } },
+        );
+        result.retrying++;
+      }
+    }
+  }
+  return result;
+}
+
+/** Admin retry of failed/skipped messages. */
+export async function retryOutboxMessage(id: string): Promise<boolean> {
+  const r = await Outbox.updateOne(
+    { _id: new Types.ObjectId(id), status: { $in: ["failed", "skipped"] } },
+    { $set: { status: "pending", nextAttemptAt: new Date(), attempts: 0, lastError: "" } },
+  );
+  return r.modifiedCount === 1;
+}
+
+/**
+ * Process the queue after the current response is sent (Next.js `after`). Outside a request scope
+ * (scripts/tests) or when OUTBOX_INLINE=false this does nothing; the worker script handles delivery.
+ */
+export async function kickOutbox() {
+  if (process.env.OUTBOX_INLINE === "false") return;
+  try {
+    const { after } = await import("next/server");
+    after(async () => {
+      try {
+        await processOutbox({ limit: 25 });
+      } catch (err) {
+        console.error("[outbox] inline processing failed", err instanceof Error ? err.message : "");
+      }
+    });
+  } catch {
+    // not in a request scope
+  }
+}
+
+
+========== src/lib/text.ts ==========
+
+export function wordCount(text: string | null | undefined): number {
+  if (!text) return 0;
+  const t = text.trim();
+  if (!t) return 0;
+  return t.split(/\s+/u).length;
+}
+
+export const FASCIA_MAX_CHARS = 60;
+export const FASCIA_ALLOWED = /^[A-Z0-9 &.,\-'()/+]*$/;
+
+/** Upper-case and collapse whitespace. */
+export function normalizeFascia(input: string): string {
+  return input.toUpperCase().replace(/\s+/g, " ").trim();
+}
+
+export function fasciaNonSpaceLength(input: string): number {
+  return input.replace(/\s+/g, "").length;
+}
+
+export type FasciaCheck = { ok: true; value: string } | { ok: false; error: string };
+
+export function validateFascia(raw: string): FasciaCheck {
+  const value = normalizeFascia(raw ?? "");
+  if (!value) return { ok: false, error: "Enter the name to print on the fascia." };
+  if (!FASCIA_ALLOWED.test(value)) {
+    return { ok: false, error: "Use letters, numbers, spaces and & . , - ' ( ) / + only. Logos and symbols are not allowed." };
+  }
+  const n = fasciaNonSpaceLength(value);
+  if (n > FASCIA_MAX_CHARS) {
+    return { ok: false, error: `Maximum ${FASCIA_MAX_CHARS} characters excluding spaces (currently ${n}). Use a standard abbreviation.` };
+  }
+  return { ok: true, value };
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export function isEmail(email: string): boolean {
+  return EMAIL_RE.test(email) && email.length <= 254;
+}
+
+
+========== src/lib/schemas.ts ==========
+
+import { z } from "zod";
+import {
+  DIMENSION_UNITS,
+  MAX_PRODUCT_PHOTOS,
+  MAX_WORDS,
+  REPRESENTATION_TYPES,
+  SCHEDULE_CATEGORIES,
+  SCHEMES,
+  SERVICE_CATEGORIES,
+  UNLOADING_METHODS,
+  WEIGHT_UNITS,
+  type ModuleKey,
+} from "./constants";
+import { wordCount, validateFascia, isEmail } from "./text";
+import { safeHttpsUrl } from "./sanitize";
+
+export const objectId = z.string().regex(/^[a-f0-9]{24}$/i, { error: "Invalid id" });
+const str = (max: number) => z.string().max(max, { error: `Maximum ${max} characters` });
+const optStr = (max: number) => str(max).optional().default("");
+
+export const PHONE_RE = /^\+?[0-9][0-9 \-()]{6,19}$/;
+export const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+export const IEC_RE = /^[A-Z0-9]{10}$/;
+const KW_RE = /^\d{1,5}(\.\d{1,2})?$/;
+const DECIMAL_RE = /^\d{1,7}(\.\d{1,3})?$/;
+
+export interface FieldError {
+  path: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
+// Profile & stall
+// ---------------------------------------------------------------------------
+
+const addressSchema = z.object({
+  line1: optStr(200),
+  line2: optStr(200),
+  city: optStr(100),
+  state: optStr(100),
+  postalCode: optStr(20),
+});
+export type Address = z.infer<typeof addressSchema>;
+
+export const profileSchema = z
+  .object({
+    legalName: str(200).trim().min(2, { error: "Legal company name is required" }),
+    displayName: str(120).trim().min(2, { error: "Display name is required" }),
+    address: addressSchema.refine((a) => a.line1.trim() && a.city.trim(), { error: "Address line 1 and city are required" }),
+    country: str(80).trim().min(2, { error: "Country is required" }),
+    website: optStr(300),
+    contact: z.object({
+      name: str(120).trim().min(2, { error: "Contact name is required" }),
+      designation: optStr(120),
+      phone: str(25).trim().regex(PHONE_RE, { error: "Enter a valid phone number" }),
+      email: str(254).trim().refine(isEmail, { error: "Enter a valid email" }),
+    }),
+    gstin: optStr(15).transform((v) => v.trim().toUpperCase()).refine((v) => !v || GSTIN_RE.test(v), { error: "GSTIN must be 15 characters, e.g. 21ABCDE1234F1Z5" }),
+    iec: optStr(10).transform((v) => v.trim().toUpperCase()).refine((v) => !v || IEC_RE.test(v), { error: "IEC must be 10 letters/digits" }),
+    billingSameAsAddress: z.boolean().default(true),
+    billingAddress: addressSchema.optional(),
+  })
+  .superRefine((p, ctx) => {
+    if (!p.billingSameAsAddress && !(p.billingAddress?.line1?.trim() && p.billingAddress?.city?.trim())) {
+      ctx.addIssue({ code: "custom", path: ["billingAddress"], message: "Billing address line 1 and city are required" });
+    }
+  });
+export type ProfileInput = z.input<typeof profileSchema>;
+export type ProfileData = z.output<typeof profileSchema>;
+
+export const stallSchema = z.object({
+  stallNumber: str(20).trim().min(1, { error: "Stall number is required" }).transform((v) => v.toUpperCase()),
+  hall: str(40).trim().min(1, { error: "Hall / zone is required" }).transform((v) => v.toUpperCase()),
+  zone: optStr(40),
+  areaSqm: z
+    .union([z.number(), z.string()])
+    .transform((v) => String(v).trim())
+    .refine((v) => /^\d{1,5}(\.\d{1,2})?$/.test(v) && Number(v) > 0, { error: "Area must be a positive number (max 2 decimals)" })
+    .transform((v) => Number(v)),
+  scheme: z.enum(SCHEMES, { error: "Select the stall scheme" }),
+});
+export type StallInput = z.input<typeof stallSchema>;
+
+// ---------------------------------------------------------------------------
+// Module drafts (lenient; autosave accepts incomplete data but enforces types and bounds)
+// ---------------------------------------------------------------------------
+
+export const fasciaDraft = z.object({ name: optStr(120) });
+export type FasciaData = z.infer<typeof fasciaDraft>;
+
+export const furnitureDraft = z.object({
+  lines: z
+    .array(z.object({ itemId: objectId, qty: z.number().int().min(0).max(999) }))
+    .max(100)
+    .default([]),
+});
+export type FurnitureData = z.infer<typeof furnitureDraft>;
+
+const kwField = optStr(10).refine((v) => !v || KW_RE.test(v.trim()), { error: "Use a number with at most 2 decimals" });
+const phaseDraft = z.object({ buildupKw: kwField, showKw: kwField }).default({ buildupKw: "", showKw: "" });
+export const powerDraft = z.object({ single: phaseDraft, three: phaseDraft });
+export type PowerData = z.infer<typeof powerDraft>;
+
+const representedSchema = z
+  .object({
+    companyName: optStr(200),
+    address: optStr(400),
+    country: optStr(80),
+    contactName: optStr(120),
+    phone: optStr(25),
+    email: optStr(254),
+    website: optStr(300),
+  })
+  .default({ companyName: "", address: "", country: "", contactName: "", phone: "", email: "", website: "" });
+
+export const catalogueDraft = z.object({
+  representation: z.enum(REPRESENTATION_TYPES).nullable().default(null),
+  represented: representedSchema,
+  productsDescription: optStr(1500),
+  productsDisplayed: optStr(1500),
+  targetBuyers: optStr(1000),
+  videoLink: optStr(2048),
+  logoAssetId: objectId.nullable().default(null),
+  brochureAssetId: objectId.nullable().default(null),
+  videoAssetId: objectId.nullable().default(null),
+  productPhotoAssetIds: z.array(objectId).max(MAX_PRODUCT_PHOTOS, { error: `Maximum ${MAX_PRODUCT_PHOTOS} product photos` }).default([]),
+});
+export type CatalogueData = z.infer<typeof catalogueDraft>;
+
+export const designDraft = z.object({
+  fabricatorType: z.enum(["self", "external"]).nullable().default(null),
+  fabricator: z
+    .object({
+      companyName: optStr(200),
+      contactName: optStr(120),
+      phone: optStr(25),
+      email: optStr(254),
+      address: optStr(400),
+    })
+    .default({ companyName: "", contactName: "", phone: "", email: "", address: "" }),
+  designPdfAssetId: objectId.nullable().default(null),
+  heightFeet: optStr(8),
+  notes: optStr(1000),
+  declarationAccepted: z.boolean().default(false),
+  /** Terms version displayed when the box was ticked; the server only keeps acceptance for the current version. */
+  declarationTermsVersion: optStr(60),
+});
+export type DesignData = z.infer<typeof designDraft>;
+
+/**
+ * Backward compatibility for machinery items saved before Phase 2:
+ * - `arrivalAt` ("YYYY-MM-DDTHH:mm") is split into `arrivalDate` / `arrivalTime`;
+ * - `unloadingOther` becomes `handlingDetails`;
+ * - removed Live Demonstration fields (`liveDemo`, `demo`) are dropped by the object schema (unknown keys are stripped).
+ */
+function upgradeLegacyMachineryItem(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const r = { ...(raw as Record<string, unknown>) };
+  if (typeof r.arrivalAt === "string" && !r.arrivalDate) {
+    const [date = "", time = ""] = r.arrivalAt.split("T");
+    r.arrivalDate = date;
+    r.arrivalTime = time.slice(0, 5);
+  }
+  if (typeof r.unloadingOther === "string" && !r.handlingDetails) r.handlingDetails = r.unloadingOther;
+  delete r.arrivalAt;
+  delete r.unloadingOther;
+  delete r.liveDemo;
+  delete r.demo;
+  return r;
+}
+
+export const machineryItemDraft = z.preprocess(
+  upgradeLegacyMachineryItem,
+  z.object({
+    name: optStr(200),
+    type: optStr(120),
+    quantity: optStr(5),
+    length: optStr(12),
+    width: optStr(12),
+    height: optStr(12),
+    dimensionUnit: z.enum(DIMENSION_UNITS).default("m"),
+    weight: optStr(12),
+    weightUnit: z.enum(WEIGHT_UNITS).default("kg"),
+    placement: z.enum(["indoor", "outdoor"]).default("indoor"),
+    arrivalDate: optStr(10),
+    arrivalTime: optStr(5),
+    unloading: z.enum(UNLOADING_METHODS).default("none"),
+    handlingDetails: optStr(300),
+    transport: optStr(300),
+    remarks: optStr(500),
+  }),
+);
+export type MachineryItem = z.infer<typeof machineryItemDraft>;
+export const machineryDraft = z.object({ items: z.array(machineryItemDraft).max(50).default([]) });
+export type MachineryData = z.infer<typeof machineryDraft>;
+
+export const badgesDraft = z.object({
+  persons: z.array(z.object({ name: optStr(120), designation: optStr(120) })).max(200).default([]),
+});
+export type BadgesData = z.infer<typeof badgesDraft>;
+
+export const possessionDraft = z.object({
+  representativeName: optStr(120),
+  designation: optStr(120),
+  phone: optStr(25),
+  email: optStr(254),
+});
+export type PossessionData = z.infer<typeof possessionDraft>;
+
+export const MODULE_DRAFT_SCHEMAS = {
+  catalogue: catalogueDraft,
+  fascia: fasciaDraft,
+  furniture: furnitureDraft,
+  power: powerDraft,
+  design: designDraft,
+  machinery: machineryDraft,
+  badges: badgesDraft,
+  possession: possessionDraft,
+} as const satisfies Record<ModuleKey, z.ZodType>;
+
+export type ModuleDataMap = {
+  catalogue: CatalogueData;
+  fascia: FasciaData;
+  furniture: FurnitureData;
+  power: PowerData;
+  design: DesignData;
+  machinery: MachineryData;
+  badges: BadgesData;
+  possession: PossessionData;
+};
+
+export function emptyModuleData<K extends ModuleKey>(key: K): ModuleDataMap[K] {
+  return MODULE_DRAFT_SCHEMAS[key].parse({}) as ModuleDataMap[K];
+}
+
+export function parseDraft<K extends ModuleKey>(key: K, data: unknown): { ok: true; data: ModuleDataMap[K] } | { ok: false; errors: FieldError[] } {
+  const r = MODULE_DRAFT_SCHEMAS[key].safeParse(data ?? {});
+  if (r.success) return { ok: true, data: r.data as ModuleDataMap[K] };
+  return { ok: false, errors: r.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })) };
+}
+
+// ---------------------------------------------------------------------------
+// Submit validation (strict, pure). Server adds DB-dependent checks (asset ownership, catalogue).
+// ---------------------------------------------------------------------------
+
+export interface SubmitContext {
+  scheme: "indoor_shell" | "indoor_bare" | "outdoor_bare" | null;
+  badgeCap: number;
+  indoorMaxHeightFeet: number;
+}
+
+const isPhone = (v: string) => PHONE_RE.test(v.trim());
+
+export function validateSubmit<K extends ModuleKey>(key: K, data: ModuleDataMap[K], ctx: SubmitContext): FieldError[] {
+  const e: FieldError[] = [];
+  const req = (cond: boolean, path: string, message: string) => {
+    if (!cond) e.push({ path, message });
+  };
+  switch (key) {
+    case "fascia": {
+      const d = data as FasciaData;
+      const r = validateFascia(d.name);
+      if (!r.ok) e.push({ path: "name", message: r.error });
+      break;
+    }
+    case "furniture": {
+      const d = data as FurnitureData;
+      const ordered = d.lines.filter((l) => l.qty > 0);
+      req(ordered.length > 0, "lines", "Add at least one item, or choose Not Required.");
+      const ids = new Set<string>();
+      for (const l of ordered) {
+        if (ids.has(l.itemId)) e.push({ path: "lines", message: "Each item can appear only once." });
+        ids.add(l.itemId);
+      }
+      break;
+    }
+    case "power": {
+      const d = data as PowerData;
+      const vals = [d.single.buildupKw, d.single.showKw, d.three.buildupKw, d.three.showKw];
+      const any = vals.some((v) => v.trim() && Number(v) > 0);
+      req(any, "single.buildupKw", "Enter the kW required, or choose Not Required.");
+      break;
+    }
+    case "catalogue": {
+      const d = data as CatalogueData;
+      req(!!d.representation, "representation", "Select how your company is represented.");
+      if (d.representation === "agent" || d.representation === "indian_office") {
+        req(!!d.represented.companyName.trim(), "represented.companyName", "Represented company name is required.");
+        req(!!d.represented.country.trim(), "represented.country", "Represented company country is required.");
+        if (d.represented.email.trim()) req(isEmail(d.represented.email.trim()), "represented.email", "Enter a valid email.");
+        if (d.represented.phone.trim()) req(isPhone(d.represented.phone), "represented.phone", "Enter a valid phone number.");
+      }
+      req(!!d.productsDescription.trim(), "productsDescription", "Describe your products / services.");
+      req(wordCount(d.productsDescription) <= MAX_WORDS, "productsDescription", `Maximum ${MAX_WORDS} words.`);
+      req(!!d.productsDisplayed.trim(), "productsDisplayed", "List the products you will display.");
+      req(wordCount(d.productsDisplayed) <= MAX_WORDS, "productsDisplayed", `Maximum ${MAX_WORDS} words.`);
+      req(!!d.logoAssetId, "logoAssetId", "Upload your company logo.");
+      if (d.videoLink.trim()) req(!!safeHttpsUrl(d.videoLink), "videoLink", "Video link must be a full https:// address.");
+      break;
+    }
+    case "design": {
+      const d = data as DesignData;
+      req(!!d.fabricatorType, "fabricatorType", "Select who will fabricate the stand.");
+      if (d.fabricatorType === "external") {
+        req(!!d.fabricator.companyName.trim(), "fabricator.companyName", "Fabricator company is required.");
+        req(!!d.fabricator.contactName.trim(), "fabricator.contactName", "Fabricator contact name is required.");
+        req(isPhone(d.fabricator.phone), "fabricator.phone", "Enter a valid fabricator phone.");
+        req(isEmail(d.fabricator.email.trim()), "fabricator.email", "Enter a valid fabricator email.");
+        req(!!d.fabricator.address.trim(), "fabricator.address", "Fabricator address is required.");
+      }
+      req(!!d.designPdfAssetId, "designPdfAssetId", "Upload the stall design PDF (plan, elevation and perspective).");
+      const h = d.heightFeet.trim();
+      req(/^\d{1,3}(\.\d{1,2})?$/.test(h) && Number(h) > 0, "heightFeet", "Enter the maximum stand height in feet.");
+      if (ctx.scheme === "indoor_bare" && /^\d/.test(h)) {
+        req(Number(h) <= ctx.indoorMaxHeightFeet, "heightFeet", `Indoor stands may not exceed ${ctx.indoorMaxHeightFeet} feet.`);
+      }
+      req(d.declarationAccepted, "declarationAccepted", "You must accept the fabrication declaration.");
+      break;
+    }
+    case "machinery": {
+      const d = data as MachineryData;
+      req(d.items.length > 0, "items", "Add at least one item, or choose Not Required.");
+      d.items.forEach((it, i) => {
+        const p = `items.${i}`;
+        req(!!it.name.trim(), `${p}.name`, "Machine name is required.");
+        req(/^\d{1,4}$/.test(it.quantity.trim()) && Number(it.quantity) > 0, `${p}.quantity`, "Quantity must be a whole number.");
+        for (const f of ["length", "width", "height"] as const) {
+          req(DECIMAL_RE.test(it[f].trim()) && Number(it[f]) > 0, `${p}.${f}`, `Enter ${f}.`);
+        }
+        req(DECIMAL_RE.test(it.weight.trim()) && Number(it.weight) > 0, `${p}.weight`, "Enter weight.");
+        req(/^\d{4}-\d{2}-\d{2}$/.test(it.arrivalDate.trim()), `${p}.arrivalDate`, "Enter the expected arrival date.");
+        if (it.arrivalTime.trim()) req(/^([01]\d|2[0-3]):[0-5]\d$/.test(it.arrivalTime.trim()), `${p}.arrivalTime`, "Enter a valid time.");
+        if (it.unloading === "other") req(!!it.handlingDetails.trim(), `${p}.handlingDetails`, "Describe the handling requirement.");
+      });
+      break;
+    }
+    case "badges": {
+      const d = data as BadgesData;
+      const persons = d.persons.filter((p) => p.name.trim() || p.designation.trim());
+      req(persons.length > 0, "persons", "Add at least one person.");
+      req(persons.length <= ctx.badgeCap, "persons", `Your entitlement is ${ctx.badgeCap} badge(s).`);
+      persons.forEach((p, i) => {
+        req(!!p.name.trim(), `persons.${i}.name`, "Name is required.");
+        req(!!p.designation.trim(), `persons.${i}.designation`, "Designation is required.");
+      });
+      break;
+    }
+    case "possession": {
+      const d = data as PossessionData;
+      req(!!d.representativeName.trim(), "representativeName", "Representative name is required.");
+      req(isPhone(d.phone), "phone", "Enter a valid phone number.");
+      if (d.email.trim()) req(isEmail(d.email.trim()), "email", "Enter a valid email.");
+      break;
+    }
+  }
+  return e;
+}
+
+// ---------------------------------------------------------------------------
+// Passes
+// ---------------------------------------------------------------------------
+
+export const passItemSchema = z.object({
+  description: optStr(200),
+  qty: optStr(7),
+  unit: optStr(20),
+  serial: optStr(100),
+  remarks: optStr(300),
+});
+export type PassItemDraft = z.infer<typeof passItemSchema>;
+
+export const passDraftSchema = z.object({
+  items: z.array(passItemSchema).max(200).default([]),
+  driverName: optStr(120),
+  driverPhone: optStr(25),
+  vehicleNumber: optStr(30),
+  reason: optStr(500),
+  remarks: optStr(500),
+});
+export type PassDraft = z.infer<typeof passDraftSchema>;
+
+export function validatePassSubmit(type: "material_entry" | "temporary_removal" | "exit", d: PassDraft): FieldError[] {
+  const e: FieldError[] = [];
+  const items = d.items.filter((i) => i.description.trim() || i.qty.trim());
+  if (items.length === 0) e.push({ path: "items", message: "Add at least one item." });
+  items.forEach((it, i) => {
+    if (!it.description.trim()) e.push({ path: `items.${i}.description`, message: "Description is required." });
+    if (!/^\d{1,6}(\.\d{1,2})?$/.test(it.qty.trim()) || Number(it.qty) <= 0) e.push({ path: `items.${i}.qty`, message: "Quantity must be positive." });
+    if (!it.unit.trim()) e.push({ path: `items.${i}.unit`, message: "Unit is required (e.g. pcs, boxes)." });
+  });
+  if (type === "temporary_removal" && !d.reason.trim()) e.push({ path: "reason", message: "Reason for removal is required." });
+  if (d.driverPhone.trim() && !PHONE_RE.test(d.driverPhone.trim())) e.push({ path: "driverPhone", message: "Enter a valid phone number." });
+  return e;
+}
+
+// ---------------------------------------------------------------------------
+// Configuration pieces
+// ---------------------------------------------------------------------------
+
+export const serviceEntrySchema = z.object({
+  category: z.enum(SERVICE_CATEGORIES),
+  name: str(200).trim().min(1),
+  contactName: optStr(120),
+  phone: optStr(60),
+  email: optStr(254),
+  address: optStr(400),
+  website: optStr(300),
+  notes: optStr(500),
+  published: z.boolean().default(false),
+  verified: z.boolean().default(false),
+});
+
+export const contactEntrySchema = z.object({
+  name: str(120).trim().min(1),
+  role: optStr(120),
+  phone: optStr(60),
+  email: optStr(254),
+  published: z.boolean().default(false),
+  verified: z.boolean().default(false),
+});
+
+export const faqEntrySchema = z.object({ question: str(300).trim().min(3), answer: str(3000).trim().min(1), published: z.boolean().default(true) });
+
+export const scheduleEntrySchema = z.object({
+  label: str(150).trim().min(1),
+  category: z.enum(SCHEDULE_CATEGORIES).default("other"),
+  start: z.string().nullable().default(null),
+  end: z.string().nullable().default(null),
+  notes: optStr(300),
+});
+
+
+========== src/server/reports/render.ts ==========
+
+import ExcelJS from "exceljs";
+import { Types } from "mongoose";
+import { escapeSpreadsheetCell } from "@/lib/sanitize";
+import { assertAdmin, oid, type Actor } from "@/server/actor";
+import { audit } from "@/server/audit";
+import { badRequest, notFound } from "@/server/errors";
+import { Event, type EventDoc } from "@/server/models";
+import { createDoc, decoratePages, docToBuffer, drawTable, font, BRAND, pdfText } from "@/server/pdf/kit";
+import { getReport, loadReportData, type ReportSection } from "./definitions";
+
+export type ReportScope = { kind: "consolidated" } | { kind: "selected"; companyIds: string[] } | { kind: "individual"; companyId: string };
+export type ReportFormat = "xlsx" | "pdf";
+
+export async function renderXlsx(title: string, sections: ReportSection[]): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "Futurex Exhibitor Connect";
+  wb.created = new Date();
+  const usedNames = new Set<string>();
+  for (const s of sections) {
+    let sheetName = s.title.replace(/[\\/?*[\]:]/g, " ").slice(0, 28) || "Sheet";
+    while (usedNames.has(sheetName)) sheetName = `${sheetName.slice(0, 25)} ${usedNames.size}`;
+    usedNames.add(sheetName);
+    const ws = wb.addWorksheet(sheetName, { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = s.columns.map((c) => ({ header: c.header, key: c.key, width: c.xlsxWidth ?? Math.max(10, Math.min(40, c.header.length + 4)) }));
+    const header = ws.getRow(1);
+    header.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF202222" } };
+    header.alignment = { vertical: "middle", wrapText: true };
+    for (const row of s.rows) {
+      const safe: Record<string, unknown> = {};
+      for (const c of s.columns) safe[c.key] = escapeSpreadsheetCell(row[c.key] ?? null);
+      ws.addRow(safe);
+    }
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: s.columns.length } };
+  }
+  const meta = wb.addWorksheet("About");
+  meta.addRow([escapeSpreadsheetCell(title)]);
+  meta.addRow([`Generated ${new Date().toISOString()} (UTC). Amounts in indicated currency; kW to 2 decimals. Confidential – organizer use only.`]);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export async function renderPdf(title: string, subtitle: string, sections: ReportSection[], landscape: boolean): Promise<Buffer> {
+  const doc = createDoc({ title, landscape });
+  font(doc, "Bold").fontSize(9).fillColor(BRAND.grey).text(pdfText(subtitle));
+  doc.moveDown(0.5);
+  for (const s of sections) drawTable(doc, s.columns, s.rows, { title: s.title });
+  decoratePages(doc, title, subtitle);
+  return docToBuffer(doc);
+}
+
+export async function generateReport(actor: Actor, key: string, scope: ReportScope, format: ReportFormat): Promise<{ filename: string; contentType: string; body: Buffer }> {
+  assertAdmin(actor);
+  const def = getReport(key);
+  if (!def) throw notFound("Unknown report.");
+  const eventId = oid(actor.eventId);
+  let companyIds: Types.ObjectId[] | null = null;
+  if (scope.kind === "individual") companyIds = [oid(scope.companyId)];
+  if (scope.kind === "selected") {
+    if (!scope.companyIds.length) throw badRequest("Select at least one exhibitor.");
+    if (scope.companyIds.length > 1000) throw badRequest("Too many exhibitors selected.");
+    companyIds = scope.companyIds.map(oid);
+  }
+  const data = await loadReportData(eventId, companyIds);
+  const sections = await def.build(data, {});
+  const event = await Event.findById(eventId).lean<EventDoc>();
+  const scopeLabel = scope.kind === "consolidated" ? "All exhibitors" : scope.kind === "individual" ? (data.companies[0] ? data.companies[0].displayName || data.companies[0].legalName : "Exhibitor") : `${data.companies.length} selected exhibitors`;
+  const subtitle = `${event?.shortName ?? ""} · ${scopeLabel}`;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const body = format === "xlsx" ? await renderXlsx(def.title, sections) : await renderPdf(def.title, subtitle, sections, def.landscape);
+  await audit(actor, "report.exported", { type: "report", id: key }, { format, scope: scope.kind, companies: data.companies.length });
+  return {
+    filename: `${key}-${scope.kind}-${stamp}.${format}`,
+    contentType: format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf",
+    body,
+  };
+}
+
+
+========== src/server/reports/definitions.ts ==========
+
+import { Types } from "mongoose";
+import {
+  Asset,
+  AuditEvent,
+  CatalogueItem,
+  Clearance,
+  Company,
+  EventConfig,
+  Membership,
+  ModuleSubmission,
+  Outbox,
+  Pass,
+  Stall,
+  User,
+  type AssetDoc,
+  type CatalogueItemDoc,
+  type ClearanceDoc,
+  type CompanyDoc,
+  type EventConfigDoc,
+  type ModuleSubmissionDoc,
+  type PassDoc,
+  type StallDoc,
+  type UserDoc,
+} from "@/server/models";
+import { MODULE_KEYS, MODULE_LABELS, PASS_TYPE_LABELS, REPRESENTATION_LABELS, SCHEME_LABELS, STATUS_LABELS, type ModuleKey } from "@/lib/constants";
+import { badgeCap, centisToKwString, fasciaNonSpaceLengthSafe, type FurnitureTotals, type PowerTotals } from "./helpers";
+import { formatIST } from "@/lib/dates";
+import { snapshotCurrency } from "@/lib/currency";
+import { paiseToFixed } from "@/lib/money";
+import { parseDraft, type BadgesData, type CatalogueData, type DesignData, type MachineryData, type PassDraft, type PossessionData } from "@/lib/schemas";
+import type { TableColumn } from "@/server/pdf/kit";
+import { applicability, requiresApproval } from "@/server/services/modules";
+import { isProfileComplete } from "@/server/services/profile";
+
+export interface ReportSection {
+  title: string;
+  columns: (TableColumn & { xlsxWidth?: number })[];
+  rows: Record<string, string | number | null>[];
+}
+
+export interface ReportData {
+  config: EventConfigDoc;
+  companies: CompanyDoc[];
+  stallBy: Map<string, StallDoc>;
+  subBy: Map<string, ModuleSubmissionDoc>;
+  userBy: Map<string, UserDoc>;
+  clearanceBy: Map<string, ClearanceDoc>;
+  passes: PassDoc[];
+  assets: AssetDoc[];
+  catalogue: CatalogueItemDoc[];
+  eventId: Types.ObjectId;
+  companyIds: Types.ObjectId[] | null;
+}
+
+export async function loadReportData(eventId: Types.ObjectId, companyIds: Types.ObjectId[] | null): Promise<ReportData> {
+  const cq: Record<string, unknown> = { eventId };
+  if (companyIds) cq._id = { $in: companyIds };
+  const companies = await Company.find(cq).sort({ legalName: 1 }).lean<CompanyDoc[]>();
+  const ids = companies.map((c) => c._id);
+  const [config, stalls, subs, members, clearances, passes, assets, catalogue] = await Promise.all([
+    EventConfig.findOne({ eventId }).lean<EventConfigDoc>(),
+    Stall.find({ eventId, companyId: { $in: ids } }).lean<StallDoc[]>(),
+    ModuleSubmission.find({ eventId, companyId: { $in: ids } }, { draft: 0 }).lean<ModuleSubmissionDoc[]>(),
+    Membership.find({ eventId, companyId: { $in: ids } }).lean(),
+    Clearance.find({ eventId, companyId: { $in: ids } }).lean<ClearanceDoc[]>(),
+    Pass.find({ eventId, companyId: { $in: ids } }).sort({ passNumber: 1 }).lean<PassDoc[]>(),
+    Asset.find({ eventId, companyId: { $in: ids }, deletedAt: null }).lean<AssetDoc[]>(),
+    CatalogueItem.find({ eventId }).sort({ order: 1 }).lean<CatalogueItemDoc[]>(),
+  ]);
+  const users = await User.find({ _id: { $in: members.map((m) => m.userId) } }).lean<UserDoc[]>();
+  const subBy = new Map<string, ModuleSubmissionDoc>();
+  for (const s of subs) subBy.set(`${s.companyId}:${s.module}`, s);
+  return {
+    config: config!,
+    companies,
+    stallBy: new Map(stalls.map((s) => [s.companyId.toString(), s])),
+    subBy,
+    userBy: new Map(members.map((m) => [m.companyId.toString(), users.find((u) => u._id.equals(m.userId))!]).filter(([, u]) => !!u) as [string, UserDoc][]),
+    clearanceBy: new Map(clearances.map((c) => [c.companyId.toString(), c])),
+    passes,
+    assets,
+    catalogue,
+    eventId,
+    companyIds,
+  };
+}
+
+const UNLOADING: Record<string, string> = { crane: "Crane", forklift: "Forklift", other: "Other", none: "Not Required" };
+const name = (c: CompanyDoc) => c.displayName || c.legalName;
+const stallNo = (s?: StallDoc | null) => (s ? s.stallNumber : "");
+const hall = (s?: StallDoc | null) => (s ? s.hall : "");
+const yn = (b: unknown) => (b ? "Yes" : "No");
+const money = (p: number | undefined | null) => (typeof p === "number" ? paiseToFixed(p) : "");
+
+function sub(d: ReportData, c: CompanyDoc, m: ModuleKey) {
+  return d.subBy.get(`${c._id}:${m}`);
+}
+function statusLabel(d: ReportData, c: CompanyDoc, m: ModuleKey) {
+  const s = sub(d, c, m);
+  const a = applicability(m, d.stallBy.get(c._id.toString()) ?? null);
+  if (a === "not_applicable") return STATUS_LABELS.not_applicable;
+  if (s?.status === "submitted" && requiresApproval(m, s.submitted)) return STATUS_LABELS.pending_review;
+  return STATUS_LABELS[s?.status ?? "not_started"];
+}
+const companyCols = [
+  { key: "company", header: "Company", width: 2.2, xlsxWidth: 34 },
+  { key: "hall", header: "Hall", width: 0.6, xlsxWidth: 8 },
+  { key: "stall", header: "Stall", width: 0.6, xlsxWidth: 9 },
+];
+const companyCells = (d: ReportData, c: CompanyDoc) => ({ company: name(c), hall: hall(d.stallBy.get(c._id.toString())), stall: stallNo(d.stallBy.get(c._id.toString())) });
+
+type Builder = (d: ReportData, extra: { auditLimit?: number }) => Promise<ReportSection[]> | ReportSection[];
+
+export interface ReportDefinition {
+  key: string;
+  title: string;
+  description: string;
+  landscape: boolean;
+  companyScoped: boolean;
+  build: Builder;
+}
+
+export const REPORTS: ReportDefinition[] = [
+  {
+    key: "master",
+    title: "Master company & stall list",
+    description: "Company profile, account, stall, scheme and progress.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Companies",
+        columns: [
+          { key: "legal", header: "Legal name", width: 2, xlsxWidth: 34 },
+          { key: "display", header: "Display name", width: 1.6, xlsxWidth: 26 },
+          { key: "email", header: "Account email", width: 1.8, xlsxWidth: 30 },
+          { key: "account", header: "Account", width: 0.8 },
+          { key: "hall", header: "Hall", width: 0.5 },
+          { key: "stall", header: "Stall", width: 0.6 },
+          { key: "area", header: "Area m²", width: 0.6, align: "right" },
+          { key: "scheme", header: "Scheme", width: 0.9 },
+          { key: "dup", header: "Dup. stall", width: 0.6 },
+          { key: "contact", header: "Contact", width: 1.6, xlsxWidth: 30 },
+          { key: "phone", header: "Phone", width: 1.1 },
+          { key: "city", header: "City / country", width: 1.2 },
+          { key: "gstin", header: "GSTIN", width: 1.1 },
+          { key: "iec", header: "IEC", width: 0.9 },
+          { key: "profile", header: "Profile complete", width: 0.7 },
+          { key: "status", header: "Status", width: 0.7 },
+        ],
+        rows: d.companies.map((c) => {
+          const s = d.stallBy.get(c._id.toString());
+          const dup = s ? [...d.stallBy.values()].filter((x) => x.stallKey === s.stallKey).length > 1 : false;
+          return {
+            legal: c.legalName,
+            display: c.displayName,
+            email: c.accountEmail,
+            account: d.userBy.get(c._id.toString())?.status ?? "",
+            hall: hall(s),
+            stall: stallNo(s),
+            area: s?.areaSqm ?? null,
+            scheme: s ? SCHEME_LABELS[s.scheme] : "",
+            dup: dup ? "DUPLICATE" : "",
+            contact: [c.contact?.name, c.contact?.designation].filter(Boolean).join(", "),
+            phone: c.contact?.phone ?? "",
+            city: [c.address?.city, c.country].filter(Boolean).join(", "),
+            gstin: c.gstin,
+            iec: c.iec,
+            profile: yn(isProfileComplete(c)),
+            status: c.status,
+          };
+        }),
+      },
+    ],
+  },
+  {
+    key: "catalogue",
+    title: "Catalogue / directory entries",
+    description: "Submitted directory entries with representation and asset presence.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Directory entries",
+        columns: [
+          ...companyCols,
+          { key: "website", header: "Website", width: 1.3 },
+          { key: "representation", header: "Representation", width: 1.3 },
+          { key: "represented", header: "Represented company", width: 1.5 },
+          { key: "description", header: "Products / services (≤50 words)", width: 3, xlsxWidth: 60 },
+          { key: "displayed", header: "Products displayed (≤50 words)", width: 2.5, xlsxWidth: 50 },
+          { key: "assets", header: "Logo / brochure / video / photos", width: 1.2 },
+          { key: "consent", header: "Marketing consent", width: 0.8 },
+          { key: "status", header: "Status", width: 0.8 },
+        ],
+        rows: d.companies.map((c) => {
+          const s = sub(d, c, "catalogue");
+          const v = (s?.submitted ?? null) as CatalogueData | null;
+          return {
+            ...companyCells(d, c),
+            website: c.website,
+            representation: v?.representation ? REPRESENTATION_LABELS[v.representation] : "",
+            represented: v && v.representation !== "principal" ? [v.represented?.companyName, v.represented?.country].filter(Boolean).join(", ") : "",
+            description: v?.productsDescription ?? "",
+            displayed: v?.productsDisplayed ?? "",
+            assets: v ? `${yn(v.logoAssetId)} / ${yn(v.brochureAssetId)} / ${yn(v.videoAssetId || v.videoLink)} / ${v.productPhotoAssetIds?.length ?? 0}` : "",
+            consent: c.marketing?.publishConsent ? "Given" : c.marketing?.withdrawnAt ? "Withdrawn" : "Not given",
+            status: statusLabel(d, c, "catalogue"),
+          };
+        }),
+      },
+    ],
+  },
+  {
+    key: "marketing_assets",
+    title: "Marketing assets",
+    description: "One row per uploaded file or video link, with consent status.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const byCompany = new Map(d.companies.map((c) => [c._id.toString(), c]));
+      const rows: ReportSection["rows"] = d.assets
+        .filter((a) => ["logo", "brochure", "video", "product_photo"].includes(a.kind))
+        .map((a) => {
+          const c = byCompany.get(a.companyId!.toString())!;
+          const s = sub(d, c, "catalogue");
+          const v = (s?.submitted ?? s?.draft ?? null) as CatalogueData | null;
+          const attached = !!v && [v.logoAssetId, v.brochureAssetId, v.videoAssetId, ...(v.productPhotoAssetIds ?? [])].includes(a._id.toString());
+          return { ...companyCells(d, c), kind: a.kind.replace("_", " "), file: a.originalName, size: `${(a.size / 1024 / 1024).toFixed(2)} MB`, uploaded: formatIST(a.createdAt), attached: yn(attached), consent: c.marketing?.publishConsent ? "Given" : "Not given" };
+        });
+      for (const c of d.companies) {
+        const v = sub(d, c, "catalogue")?.submitted as CatalogueData | undefined;
+        if (v?.videoLink) rows.push({ ...companyCells(d, c), kind: "video link", file: v.videoLink, size: "", uploaded: "", attached: "Yes", consent: c.marketing?.publishConsent ? "Given" : "Not given" });
+      }
+      return [
+        {
+          title: "Assets",
+          columns: [...companyCols, { key: "kind", header: "Type", width: 0.9 }, { key: "file", header: "File / link", width: 3, xlsxWidth: 50 }, { key: "size", header: "Size", width: 0.7 }, { key: "uploaded", header: "Uploaded", width: 1.3 }, { key: "attached", header: "In submission", width: 0.7 }, { key: "consent", header: "Consent", width: 0.7 }],
+          rows,
+        },
+      ];
+    },
+  },
+  {
+    key: "target_buyers",
+    title: "Target buyers",
+    description: "Free-text target buyer descriptions.",
+    landscape: false,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Target buyers",
+        columns: [...companyCols, { key: "buyers", header: "Target buyers", width: 5, xlsxWidth: 80 }],
+        rows: d.companies
+          .map((c) => ({ ...companyCells(d, c), buyers: ((sub(d, c, "catalogue")?.submitted as CatalogueData | undefined)?.targetBuyers ?? "").trim() }))
+          .filter((r) => r.buyers),
+      },
+    ],
+  },
+  {
+    key: "fascia",
+    title: "Fascia printing list",
+    description: "Shell scheme fascia names in hall/stall order for printing.",
+    landscape: false,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Fascia names",
+        columns: [
+          { key: "hall", header: "Hall", width: 0.6 },
+          { key: "stall", header: "Stall", width: 0.7 },
+          { key: "fascia", header: "Fascia name (print exactly)", width: 3.2, xlsxWidth: 40 },
+          { key: "chars", header: "Chars", width: 0.5, align: "right" },
+          { key: "company", header: "Company", width: 2.4, xlsxWidth: 34 },
+          { key: "status", header: "Status", width: 0.9 },
+          { key: "rev", header: "Rev.", width: 0.4, align: "right" },
+        ],
+        rows: d.companies
+          .filter((c) => d.stallBy.get(c._id.toString())?.scheme === "indoor_shell")
+          .map((c) => {
+            const s = sub(d, c, "fascia");
+            const fascia = ((s?.submitted as { name?: string } | null)?.name ?? "").toUpperCase();
+            return { ...companyCells(d, c), fascia, chars: fascia ? fasciaNonSpaceLengthSafe(fascia) : null, status: statusLabel(d, c, "fascia"), rev: s?.revision ?? 0 };
+          })
+          .sort((a, b) => `${a.hall}|${a.stall}`.localeCompare(`${b.hall}|${b.stall}`, undefined, { numeric: true })),
+      },
+    ],
+  },
+  {
+    key: "furniture",
+    title: "Furniture & fittings",
+    description: "Procurement totals per item and company orders (rate snapshots, GST).",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const totalsByItem = new Map<string, { name: string; qty: number; amount: number; unit: number; currency: string }>();
+      const orders: ReportSection["rows"] = [];
+      const companyTotals: ReportSection["rows"] = [];
+      for (const c of d.companies) {
+        const s = sub(d, c, "furniture");
+        const t = s?.totals as unknown as FurnitureTotals | undefined;
+        if (s && (s.status === "submitted" || s.status === "approved") && t) {
+          for (const l of t.lines) {
+            const currency = snapshotCurrency(s.totals?.currency);
+            const k = `${currency}|${l.itemId}|${l.unitPricePaise}`;
+            const cur = totalsByItem.get(k) ?? { name: l.name, qty: 0, amount: 0, unit: l.unitPricePaise, currency };
+            cur.qty += l.qty;
+            cur.amount += l.lineTotalPaise;
+            totalsByItem.set(k, cur);
+            orders.push({ ...companyCells(d, c), item: l.name, currency, qty: l.qty, unit: money(l.unitPricePaise), line: money(l.lineTotalPaise), rev: s.revision });
+          }
+        }
+        companyTotals.push({ ...companyCells(d, c), status: statusLabel(d, c, "furniture"), currency: t ? snapshotCurrency(s?.totals?.currency) : "", subtotal: money(t?.subtotalPaise), gst: money(t?.gstPaise), total: money(t?.totalPaise), rev: s?.revision ?? 0, submitted: formatIST(s?.submittedAt) });
+      }
+      return [
+        {
+          title: "Procurement totals (all included companies)",
+          columns: [{ key: "currency", header: "Currency", width: 0.8 }, { key: "item", header: "Item", width: 3 }, { key: "unit", header: "Unit price", width: 1.2, align: "right" }, { key: "qty", header: "Total qty", width: 1, align: "right" }, { key: "amount", header: "Amount excl. GST", width: 1.5, align: "right" }],
+          rows: [...totalsByItem.values()].map((v) => ({ item: v.name, currency: v.currency, unit: money(v.unit), qty: v.qty, amount: money(v.amount) })),
+        },
+        {
+          title: "Company orders",
+          columns: [...companyCols, { key: "currency", header: "Currency", width: 0.8 }, { key: "item", header: "Item", width: 2 }, { key: "qty", header: "Qty", width: 0.5, align: "right" }, { key: "unit", header: "Unit", width: 0.9, align: "right" }, { key: "line", header: "Line total", width: 1, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }],
+          rows: orders,
+        },
+        {
+          title: "Company totals",
+          columns: [...companyCols, { key: "currency", header: "Currency", width: 0.8 }, { key: "status", header: "Status", width: 1 }, { key: "subtotal", header: "Subtotal", width: 0.9, align: "right" }, { key: "gst", header: "GST", width: 0.8, align: "right" }, { key: "total", header: "Total", width: 0.9, align: "right" }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }, { key: "submitted", header: "Submitted", width: 1.4 }],
+          rows: companyTotals,
+        },
+      ];
+    },
+  },
+  {
+    key: "power",
+    title: "Power load",
+    description: "kW by phase, build-up and show separately, amounts at snapshot rates.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const sum = { sb: 0, ss: 0, tb: 0, ts: 0 };
+      const amounts = { INR: { sub: 0, gst: 0, tot: 0 }, USD: { sub: 0, gst: 0, tot: 0 } };
+      const rows = d.companies.map((c) => {
+        const s = sub(d, c, "power");
+        const t = s?.totals as unknown as PowerTotals | undefined;
+        const counted = !!t && (s?.status === "submitted" || s?.status === "approved");
+        if (counted) {
+          sum.sb += t!.single.buildupCentiKw;
+          sum.ss += t!.single.showCentiKw;
+          sum.tb += t!.three.buildupCentiKw;
+          sum.ts += t!.three.showCentiKw;
+          const a = amounts[snapshotCurrency(s?.totals?.currency)];
+          a.sub += t!.subtotalPaise;
+          a.gst += t!.gstPaise;
+          a.tot += t!.totalPaise;
+        }
+        return {
+          ...companyCells(d, c),
+          scheme: d.stallBy.get(c._id.toString()) ? SCHEME_LABELS[d.stallBy.get(c._id.toString())!.scheme] : "",
+          sb: counted ? centisToKwString(t!.single.buildupCentiKw) : "",
+          ss: counted ? centisToKwString(t!.single.showCentiKw) : "",
+          st: counted ? centisToKwString(t!.single.totalCentiKw) : "",
+          tb: counted ? centisToKwString(t!.three.buildupCentiKw) : "",
+          ts: counted ? centisToKwString(t!.three.showCentiKw) : "",
+          tt: counted ? centisToKwString(t!.three.totalCentiKw) : "",
+          currency: counted ? snapshotCurrency(s?.totals?.currency) : "",
+          subtotal: counted ? money(t!.subtotalPaise) : "",
+          gst: counted ? money(t!.gstPaise) : "",
+          total: counted ? money(t!.totalPaise) : "",
+          status: statusLabel(d, c, "power"),
+          rev: s?.revision ?? 0,
+        };
+      });
+      return [
+        {
+          title: "Power by company (kW)",
+          columns: [
+            ...companyCols,
+            { key: "scheme", header: "Scheme", width: 0.9 },
+            { key: "sb", header: "1-ph build-up", width: 0.7, align: "right" },
+            { key: "ss", header: "1-ph show", width: 0.7, align: "right" },
+            { key: "st", header: "1-ph total", width: 0.7, align: "right" },
+            { key: "tb", header: "3-ph build-up", width: 0.7, align: "right" },
+            { key: "ts", header: "3-ph show", width: 0.7, align: "right" },
+            { key: "tt", header: "3-ph total", width: 0.7, align: "right" },
+            { key: "currency", header: "Currency", width: 0.8 },
+            { key: "subtotal", header: "Subtotal", width: 0.9, align: "right" },
+            { key: "gst", header: "GST", width: 0.8, align: "right" },
+            { key: "total", header: "Total", width: 0.9, align: "right" },
+            { key: "status", header: "Status", width: 0.9 },
+            { key: "rev", header: "Rev.", width: 0.4, align: "right" },
+          ],
+          rows,
+        },
+        {
+          title: "Load summary",
+          columns: [{ key: "phase", header: "Phase", width: 1.5 }, { key: "buildup", header: "Build-up kW", width: 1, align: "right" }, { key: "show", header: "Show kW", width: 1, align: "right" }],
+          rows: [
+            { phase: "Single phase", buildup: centisToKwString(sum.sb), show: centisToKwString(sum.ss) },
+            { phase: "Three phase", buildup: centisToKwString(sum.tb), show: centisToKwString(sum.ts) },
+            ...Object.entries(amounts).map(([currency, a]) => ({ phase: `Amount (${currency}): subtotal ${money(a.sub)}, GST ${money(a.gst)}, total ${money(a.tot)}`, buildup: "", show: "" })),
+          ],
+        },
+      ];
+    },
+  },
+  {
+    key: "design",
+    title: "Stall Design and Fabricator Registration",
+    description: "Bare stalls: fabricator, height, design file, declaration and approval.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Design submissions",
+        columns: [
+          ...companyCols,
+          { key: "scheme", header: "Scheme", width: 0.8 },
+          { key: "fab", header: "Fabricator", width: 0.6 },
+          { key: "fabDetails", header: "Fabricator details", width: 2.6, xlsxWidth: 50 },
+          { key: "height", header: "Height ft", width: 0.5, align: "right" },
+          { key: "file", header: "Design file", width: 1.2 },
+          { key: "decl", header: "Declaration", width: 1.6 },
+          { key: "status", header: "Status", width: 0.9 },
+          { key: "review", header: "Review", width: 1.5 },
+          { key: "rev", header: "Rev.", width: 0.4, align: "right" },
+        ],
+        rows: d.companies
+          .filter((c) => applicability("design", d.stallBy.get(c._id.toString()) ?? null) === "applicable")
+          .map((c) => {
+            const s = sub(d, c, "design");
+            const v = (s?.submitted ?? null) as (DesignData & { declaration?: { termsVersion: string; acceptedAt: string; userEmail: string } }) | null;
+            const asset = v?.designPdfAssetId ? d.assets.find((a) => a._id.toString() === v.designPdfAssetId) : null;
+            return {
+              ...companyCells(d, c),
+              scheme: SCHEME_LABELS[d.stallBy.get(c._id.toString())!.scheme],
+              fab: v?.fabricatorType ?? "",
+              fabDetails: v?.fabricatorType === "external" ? [v.fabricator.companyName, v.fabricator.contactName, v.fabricator.phone, v.fabricator.email, v.fabricator.address].filter(Boolean).join(" · ") : v?.fabricatorType === "self" ? "Self (exhibitor profile)" : "",
+              height: v?.heightFeet ?? "",
+              file: asset ? `${asset.originalName} (${(asset.size / 1024 / 1024).toFixed(2)} MB)` : "",
+              decl: v?.declaration ? `v${v.declaration.termsVersion} · ${formatIST(v.declaration.acceptedAt)} · ${v.declaration.userEmail}` : "",
+              status: statusLabel(d, c, "design"),
+              review: s?.review ? `${s.review.decision} r${s.review.revision} by ${s.review.byName}${s.review.reason ? `: ${s.review.reason}` : ""}` : "",
+              rev: s?.revision ?? 0,
+            };
+          }),
+      },
+    ],
+  },
+  {
+    key: "machinery",
+    title: "Machinery & Equipment",
+    description: "One row per item with dimensions, arrival and handling requirements.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const rows: ReportSection["rows"] = [];
+      for (const c of d.companies) {
+        const s = sub(d, c, "machinery");
+        if (s?.status === "not_required") {
+          rows.push({ ...companyCells(d, c), machine: "Not Required", type: "", qty: null, dims: "", weight: "", place: "", arrival: "", unload: "", transport: "", remarks: "", review: "", status: statusLabel(d, c, "machinery") });
+          continue;
+        }
+        // Normalise through the schema so legacy records (pre-Phase 2 fields) render consistently.
+        const parsed = s?.submitted ? parseDraft("machinery", s.submitted) : null;
+        const v = parsed?.ok ? (parsed.data as MachineryData) : null;
+        for (const it of v?.items ?? []) {
+          rows.push({
+            ...companyCells(d, c),
+            machine: it.name,
+            type: it.type,
+            qty: Number(it.quantity) || null,
+            dims: `${it.length} × ${it.width} × ${it.height} ${it.dimensionUnit}`,
+            weight: `${it.weight} ${it.weightUnit}`,
+            place: it.placement === "indoor" ? "Indoor" : "Outdoor",
+            arrival: [it.arrivalDate, it.arrivalTime].filter(Boolean).join(" "),
+            unload: [UNLOADING[it.unloading] ?? it.unloading, it.handlingDetails].filter(Boolean).join(": "),
+            transport: it.transport,
+            remarks: it.remarks,
+            review: (s?.flags ?? []).filter((f) => f.code === "technical_review" && f.message.includes(it.name)).length ? "TECHNICAL REVIEW" : "",
+            status: statusLabel(d, c, "machinery"),
+          });
+        }
+      }
+      return [
+        {
+          title: "Machinery & Equipment",
+          columns: [
+            ...companyCols,
+            { key: "machine", header: "Name / Model", width: 1.4 },
+            { key: "type", header: "Type", width: 0.9 },
+            { key: "qty", header: "Qty", width: 0.4, align: "right" },
+            { key: "dims", header: "L × W × H", width: 1.1 },
+            { key: "weight", header: "Weight", width: 0.7 },
+            { key: "place", header: "Placement", width: 0.7 },
+            { key: "arrival", header: "Arrival", width: 1 },
+            { key: "unload", header: "Unloading", width: 1.2 },
+            { key: "transport", header: "Transport", width: 1 },
+            { key: "remarks", header: "Remarks", width: 1.2 },
+            { key: "review", header: "Flags", width: 0.8 },
+            { key: "status", header: "Status", width: 0.9 },
+          ],
+          rows,
+        },
+      ];
+    },
+  },
+  {
+    key: "badges",
+    title: "Exhibitor badges",
+    description: "One row per person with company, stall and total requested.",
+    landscape: false,
+    companyScoped: true,
+    build: (d) => {
+      const rows: ReportSection["rows"] = [];
+      for (const c of d.companies) {
+        const s = sub(d, c, "badges");
+        if (!s || !["submitted", "approved"].includes(s.status)) continue;
+        const persons = ((s.submitted as BadgesData | null)?.persons ?? []).filter((p) => p.name.trim());
+        const st = d.stallBy.get(c._id.toString());
+        for (const p of persons) rows.push({ ...companyCells(d, c), name: p.name, designation: p.designation, total: persons.length, entitlement: badgeCap(st?.areaSqm, st?.badgeOverride ?? null) });
+      }
+      return [
+        {
+          title: "Badges",
+          columns: [...companyCols, { key: "name", header: "Name", width: 1.8, xlsxWidth: 28 }, { key: "designation", header: "Designation", width: 1.6, xlsxWidth: 26 }, { key: "total", header: "Total requested", width: 0.8, align: "right" }, { key: "entitlement", header: "Entitlement", width: 0.8, align: "right" }],
+          rows,
+        },
+      ];
+    },
+  },
+  {
+    key: "possession",
+    title: "Possession & certificates",
+    description: "Representatives, payment confirmation, design approval and certificate release.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => [
+      {
+        title: "Possession",
+        columns: [
+          ...companyCols,
+          { key: "scheme", header: "Scheme", width: 0.8 },
+          { key: "rep", header: "Representative", width: 1.8 },
+          { key: "payment", header: "Full payment", width: 1.2 },
+          { key: "design", header: "Design", width: 0.9 },
+          { key: "possession", header: "Possession", width: 1.4 },
+          { key: "bonafide", header: "Bonafide certificate", width: 1.2 },
+        ],
+        rows: d.companies.map((c) => {
+          const st = d.stallBy.get(c._id.toString());
+          const s = sub(d, c, "possession");
+          const v = s?.submitted as PossessionData | null;
+          const cl = d.clearanceBy.get(c._id.toString());
+          return {
+            ...companyCells(d, c),
+            scheme: st ? SCHEME_LABELS[st.scheme] : "",
+            rep: v ? [v.representativeName, v.designation, v.phone, v.email].filter(Boolean).join(" · ") : "",
+            payment: cl?.fullPayment?.value ? `Yes – ${formatIST(cl.fullPayment.at)}` : "No",
+            design: statusLabel(d, c, "design"),
+            possession: s?.status === "approved" && s.review ? `Authorized ${formatIST(s.review.at)}` : statusLabel(d, c, "possession"),
+            bonafide: cl?.bonafideReleased?.value ? `Released ${formatIST(cl.bonafideReleased.at)}` : "No",
+          };
+        }),
+      },
+    ],
+  },
+  {
+    key: "passes",
+    title: "Material entry, removal & exit passes",
+    description: "Pass register and item lines.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const byCompany = new Map(d.companies.map((c) => [c._id.toString(), c]));
+      const register = d.passes.map((p) => {
+        const c = byCompany.get(p.companyId.toString())!;
+        const v = (p.submitted ?? null) as PassDraft | null;
+        const cl = d.clearanceBy.get(p.companyId.toString());
+        return {
+          number: p.passNumber,
+          type: PASS_TYPE_LABELS[p.type],
+          ...companyCells(d, c),
+          version: p.version,
+          status: p.status,
+          approved: p.approvedAt ? `${formatIST(p.approvedAt)} by ${p.approvedByName}` : "",
+          items: v?.items?.length ?? 0,
+          vehicle: [v?.vehicleNumber, v?.driverName, v?.driverPhone].filter(Boolean).join(" · "),
+          reason: v?.reason ?? "",
+          warnings: (p.warnings ?? []).length,
+          exit: p.type === "exit" ? (cl?.exitReleased?.value ? "Released" : "Locked") : "",
+        };
+      });
+      const items: ReportSection["rows"] = [];
+      for (const p of d.passes) {
+        const c = byCompany.get(p.companyId.toString())!;
+        for (const i of ((p.submitted ?? null) as PassDraft | null)?.items ?? []) items.push({ number: p.passNumber, company: name(c), description: i.description, qty: i.qty, unit: i.unit, serial: i.serial, remarks: i.remarks });
+      }
+      return [
+        {
+          title: "Pass register",
+          columns: [
+            { key: "number", header: "Pass no.", width: 1.1 },
+            { key: "type", header: "Type", width: 1.3 },
+            ...companyCols,
+            { key: "version", header: "Ver.", width: 0.4, align: "right" },
+            { key: "status", header: "Status", width: 0.8 },
+            { key: "approved", header: "Approved", width: 1.6 },
+            { key: "items", header: "Items", width: 0.4, align: "right" },
+            { key: "vehicle", header: "Vehicle / driver", width: 1.4 },
+            { key: "reason", header: "Reason", width: 1.2 },
+            { key: "warnings", header: "Warnings", width: 0.6, align: "right" },
+            { key: "exit", header: "Exit release", width: 0.7 },
+          ],
+          rows: register,
+        },
+        {
+          title: "Pass items",
+          columns: [{ key: "number", header: "Pass no.", width: 1 }, { key: "company", header: "Company", width: 2 }, { key: "description", header: "Description", width: 3 }, { key: "qty", header: "Qty", width: 0.5, align: "right" }, { key: "unit", header: "Unit", width: 0.6 }, { key: "serial", header: "Serial", width: 1.2 }, { key: "remarks", header: "Remarks", width: 1.6 }],
+          rows: items,
+        },
+      ];
+    },
+  },
+  {
+    key: "pending",
+    title: "Pending, overdue & revised forms",
+    description: "Every applicable form that is pending, overdue, revised, awaiting approval or flagged.",
+    landscape: true,
+    companyScoped: true,
+    build: (d) => {
+      const now = new Date();
+      const rows: ReportSection["rows"] = [];
+      for (const c of d.companies) {
+        const st = d.stallBy.get(c._id.toString()) ?? null;
+        for (const m of MODULE_KEYS) {
+          const a = applicability(m, st);
+          if (a === "not_applicable") continue;
+          const s = sub(d, c, m);
+          const status = s?.status ?? "not_started";
+          const deadline = d.config.deadlines?.[m] ? new Date(d.config.deadlines[m]!) : null;
+          const overdue = !!deadline && now > deadline && !["submitted", "approved", "not_required"].includes(status);
+          const awaiting = status === "submitted" && requiresApproval(m, s?.submitted);
+          const flags = (s?.flags ?? []).filter((f) => !f.acknowledged);
+          const pending = ["not_started", "draft", "changes_requested", "rejected"].includes(status);
+          if (!(pending || overdue || awaiting || (s?.revision ?? 0) > 1 || flags.length)) continue;
+          rows.push({
+            ...companyCells(d, c),
+            form: MODULE_LABELS[m],
+            status: a === "needs_stall" ? "Waiting for stall details" : statusLabel(d, c, m),
+            overdue: overdue ? "OVERDUE" : "",
+            deadline: deadline ? formatIST(deadline) : "Not published",
+            rev: s?.revision ?? 0,
+            last: formatIST(s?.submittedAt),
+            flags: flags.map((f) => f.message).join(" | "),
+          });
+        }
+      }
+      return [
+        {
+          title: "Forms needing attention",
+          columns: [...companyCols, { key: "form", header: "Form", width: 1.4 }, { key: "status", header: "Status", width: 1.1 }, { key: "overdue", header: "Overdue", width: 0.6 }, { key: "deadline", header: "Deadline", width: 1.3 }, { key: "rev", header: "Rev.", width: 0.4, align: "right" }, { key: "last", header: "Last submitted", width: 1.3 }, { key: "flags", header: "Flags", width: 2.5, xlsxWidth: 50 }],
+          rows,
+        },
+      ];
+    },
+  },
+  {
+    key: "audit",
+    title: "Audit log",
+    description: "Most recent audit events (max 5,000).",
+    landscape: true,
+    companyScoped: true,
+    build: async (d, extra) => {
+      const q: Record<string, unknown> = { eventId: d.eventId };
+      if (d.companyIds) q.companyId = { $in: d.companyIds };
+      const events = await AuditEvent.find(q).sort({ createdAt: -1 }).limit(extra.auditLimit ?? 5000).lean();
+      const names = new Map(d.companies.map((c) => [c._id.toString(), name(c)]));
+      return [
+        {
+          title: "Audit events",
+          columns: [{ key: "at", header: "Time (IST)", width: 1.3 }, { key: "actor", header: "Actor", width: 1.6 }, { key: "role", header: "Role", width: 0.7 }, { key: "action", header: "Action", width: 1.6 }, { key: "target", header: "Target", width: 1.2 }, { key: "company", header: "Company", width: 1.6 }, { key: "details", header: "Details", width: 3, xlsxWidth: 60 }],
+          rows: events.map((e) => ({ at: formatIST(e.createdAt), actor: e.actorEmail || "system", role: e.actorRole, action: e.action, target: `${e.targetType}${e.targetId ? `:${e.targetId}` : ""}`, company: e.companyId ? (names.get(e.companyId.toString()) ?? e.companyId.toString()) : "", details: JSON.stringify(e.details ?? {}).slice(0, 1000) })),
+        },
+      ];
+    },
+  },
+  {
+    key: "communication",
+    title: "Communication log",
+    description: "Outbox deliveries with honest status (sent / simulated / skipped / failed).",
+    landscape: true,
+    companyScoped: true,
+    build: async (d) => {
+      const q: Record<string, unknown> = { eventId: d.eventId };
+      if (d.companyIds) q.companyId = { $in: d.companyIds };
+      const msgs = await Outbox.find(q, { html: 0, text: 0 }).sort({ createdAt: -1 }).limit(10000).lean();
+      const names = new Map(d.companies.map((c) => [c._id.toString(), name(c)]));
+      return [
+        {
+          title: "Messages",
+          columns: [{ key: "at", header: "Queued (IST)", width: 1.3 }, { key: "channel", header: "Channel", width: 0.7 }, { key: "to", header: "To", width: 1.8 }, { key: "company", header: "Company", width: 1.6 }, { key: "subject", header: "Subject / template", width: 2.2 }, { key: "category", header: "Category", width: 0.9 }, { key: "status", header: "Status", width: 0.8 }, { key: "attempts", header: "Tries", width: 0.4, align: "right" }, { key: "provider", header: "Provider", width: 0.8 }, { key: "error", header: "Last error / reason", width: 1.8 }],
+          rows: msgs.map((m) => ({ at: formatIST(m.createdAt), channel: m.channel, to: m.to, company: m.companyId ? (names.get(m.companyId.toString()) ?? "") : "", subject: m.subject || m.template, category: m.category, status: m.status, attempts: m.attempts, provider: m.provider, error: m.lastError })),
+        },
+      ];
+    },
+  },
+];
+
+export function getReport(key: string) {
+  return REPORTS.find((r) => r.key === key) ?? null;
+}
+
+
+========== next.config.ts ==========
+
+
+import type { NextConfig } from "next";
+
+import {
+  initOpenNextCloudflareForDev,
+} from "@opennextjs/cloudflare";
+
+const isProd =
+  process.env.NODE_ENV === "production";
+
+// ==============================================
+// STORAGE ORIGIN
+// ==============================================
+
+function s3Origin(): string {
+  if (
+    process.env.STORAGE_PROVIDER !== "s3"
+  ) {
+    return "";
+  }
+
+  const endpoint =
+    process.env.S3_ENDPOINT;
+
+  if (endpoint) {
+    try {
+      return new URL(endpoint).origin;
+    } catch {
+      return "";
+    }
+  }
+
+  const bucket =
+    process.env.S3_BUCKET;
+
+  const region =
+    process.env.S3_REGION;
+
+  return bucket && region
+    ? `https://${bucket}.s3.${region}.amazonaws.com`
+    : "";
+}
+
+const storageOrigin = s3Origin();
+
+// ==============================================
+// CONTENT SECURITY POLICY
+// ==============================================
+
+const csp = [
+  "default-src 'self'",
+
+  // Required by Next.js App Router bootstrap.
+  `script-src 'self' 'unsafe-inline'${
+    isProd ? "" : " 'unsafe-eval'"
+  }`,
+
+  "style-src 'self' 'unsafe-inline'",
+
+  `img-src 'self' data: blob: ${storageOrigin}`.trim(),
+
+  "font-src 'self' data:",
+
+  `connect-src 'self'${
+    isProd ? "" : " ws: wss:"
+  }`,
+
+  `media-src 'self' ${storageOrigin}`.trim(),
+
+  "frame-src 'none'",
+
+  "frame-ancestors 'none'",
+
+  "object-src 'none'",
+
+  "base-uri 'self'",
+
+  "form-action 'self'",
+].join("; ");
+
+// ==============================================
+// NEXT.JS CONFIGURATION
+// ==============================================
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+
+  reactStrictMode: true,
+
+  // Preserve Node-dependent server packages.
+  serverExternalPackages: [
+    "pdfkit",
+    "exceljs",
+    "mongoose",
+    "jszip",
+    "qrcode",
+    "nodemailer",
+  ],
+
+  async headers() {
+    const securityHeaders = [
+      {
+        key: "X-Content-Type-Options",
+        value: "nosniff",
+      },
+
+      {
+        key: "X-Frame-Options",
+        value: "DENY",
+      },
+
+      {
+        key: "Referrer-Policy",
+        value:
+          "strict-origin-when-cross-origin",
+      },
+
+      {
+        key: "Permissions-Policy",
+        value:
+          "camera=(), microphone=(), geolocation=(), payment=()",
+      },
+
+      {
+        key: "Cross-Origin-Opener-Policy",
+        value: "same-origin",
+      },
+    ];
+
+    if (isProd) {
+      securityHeaders.push({
+        key: "Strict-Transport-Security",
+        value:
+          "max-age=31536000; includeSubDomains",
+      });
+    }
+
+    const sensitiveHeaders = [
+      {
+        key: "Referrer-Policy",
+        value: "no-referrer",
+      },
+
+      {
+        key: "Cache-Control",
+        value:
+          "private, no-store, max-age=0",
+      },
+    ];
+
+    return [
+      // Global security headers.
+      {
+        source: "/:path*",
+        headers: securityHeaders,
+      },
+
+      // Application page CSP.
+      {
+        source: "/((?!api/).*)",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: csp,
+          },
+        ],
+      },
+
+      // Sensitive authentication routes.
+      {
+        source: "/invite/:token",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/reset-password/:token",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/account/:path*",
+        headers: sensitiveHeaders,
+      },
+
+      {
+        source: "/admin/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store",
+          },
+        ],
+      },
+
+      {
+        source: "/portal/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store",
+          },
+        ],
+      },
+    ];
+  },
+};
+
+export default nextConfig;
+
+// Enable Cloudflare bindings during local development.
+initOpenNextCloudflareForDev();
+
+
+========== open-next.config.ts ==========
+
+import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig({});
+
+========== src/server/models/core.ts ==========
+
+import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { MODULE_KEYS, ROLES, SCHEDULE_CATEGORIES, SCHEMES, SERVICE_CATEGORIES, type ModuleKey, type Role, type ScheduleCategory, type Scheme, type ServiceCategory } from "@/lib/constants";
+import type { ShellBand, ShellAllocation } from "@/lib/calc";
+
+function model<T>(name: string, schema: Schema<T>): Model<T> {
+  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
+}
+
+// ---------------------------------------------------------------------------
+// Event
+// ---------------------------------------------------------------------------
+export interface EventDoc {
+  _id: Types.ObjectId;
+  slug: string;
+  name: string;
+  shortName: string;
+  edition: number;
+  startDate: Date;
+  endDate: Date;
+  venue: string;
+  timezone: string;
+  currency: string;
+  isCurrent: boolean;
+  passPrefix: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const eventSchema = new Schema<EventDoc>(
+  {
+    slug: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    shortName: { type: String, required: true },
+    edition: { type: Number, required: true },
+    startDate: { type: Date, required: true },
+    endDate: { type: Date, required: true },
+    venue: { type: String, required: true },
+    timezone: { type: String, default: "Asia/Kolkata" },
+    currency: { type: String, default: "INR" },
+    isCurrent: { type: Boolean, default: false, index: true },
+    passPrefix: { type: String, required: true },
+  },
+  { timestamps: true },
+);
+export const Event = model("Event", eventSchema);
+
+// ---------------------------------------------------------------------------
+// EventConfig — all admin-editable settings for one event.
+// ---------------------------------------------------------------------------
+export interface ScheduleEntry {
+  label: string;
+  category: ScheduleCategory;
+  start: Date | null;
+  end: Date | null;
+  allDay: boolean;
+  notes: string;
+}
+export interface ContactEntry {
+  _id?: Types.ObjectId;
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+  published: boolean;
+  verified: boolean;
+  source: string;
+}
+export interface ServiceEntry {
+  _id?: Types.ObjectId;
+  category: ServiceCategory;
+  name: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  address: string;
+  website: string;
+  notes: string;
+  published: boolean;
+  verified: boolean;
+  source: string;
+}
+export interface FaqEntry {
+  _id?: Types.ObjectId;
+  question: string;
+  answer: string;
+  published: boolean;
+}
+export interface TermsDoc {
+  version: string;
+  title: string;
+  body: string;
+  updatedAt: Date;
+}
+
+export interface EventConfigDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  version: number;
+  gstBps: number;
+  power: { singlePhasePaisePerKw: number; threePhasePaisePerKw: number; singlePhaseCentsPerKw?: number | null; threePhaseCentsPerKw?: number | null };
+  shellBands: ShellBand[];
+  depositPaise: number;
+  depositCents?: number | null;
+  indoorMaxHeightFeet: number;
+  outdoorMaxHeightFeet: number | null;
+  deadlines: Record<ModuleKey, Date | null>;
+  schedule: ScheduleEntry[];
+  /** "provisional" until the organizers confirm the 2027 operational schedule. */
+  scheduleStatus: "provisional" | "confirmed";
+  /** Daily visitor hours, "HH:mm" in IST. */
+  visitorHours: { open: string; close: string };
+  contacts: ContactEntry[];
+  services: ServiceEntry[];
+  faq: FaqEntry[];
+  terms: { design: TermsDoc; general: TermsDoc };
+  map: { url: string | null; venueNotes: string };
+  branding: { primary: string; secondary: string; darkGrey: string; grey: string; tagline: string };
+  maxLimitedAdmins: number;
+  supportEmail: string | null;
+  updatedBy: Types.ObjectId | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const termsSchema = new Schema<TermsDoc>({ version: String, title: String, body: String, updatedAt: Date }, { _id: false });
+const deadlinesDef: Record<string, unknown> = {};
+for (const k of MODULE_KEYS) deadlinesDef[k] = { type: Date, default: null };
+
+const eventConfigSchema = new Schema<EventConfigDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, ref: "Event", required: true, unique: true },
+    version: { type: Number, default: 1 },
+    gstBps: { type: Number, required: true, min: 0, max: 5000 },
+    power: {
+      singlePhasePaisePerKw: { type: Number, required: true, min: 0 },
+      threePhasePaisePerKw: { type: Number, required: true, min: 0 },
+      singlePhaseCentsPerKw: { type: Number, min: 0, default: null },
+      threePhaseCentsPerKw: { type: Number, min: 0, default: null },
+    },
+    shellBands: [
+      new Schema<ShellBand>(
+        {
+          minArea: Number,
+          maxArea: Number,
+          table: Number,
+          chair: Number,
+          spotlight: Number,
+          dustbin: Number,
+          socket: Number,
+          provisional: Boolean,
+        },
+        { _id: false },
+      ),
+    ],
+    depositPaise: { type: Number, required: true },
+    depositCents: { type: Number, min: 0, default: null },
+    indoorMaxHeightFeet: { type: Number, required: true },
+    outdoorMaxHeightFeet: { type: Number, default: null },
+    deadlines: new Schema(deadlinesDef, { _id: false }),
+    schedule: [
+      new Schema<ScheduleEntry>(
+        {
+          label: String,
+          category: { type: String, enum: SCHEDULE_CATEGORIES, default: "other" },
+          start: Date,
+          end: Date,
+          allDay: { type: Boolean, default: false },
+          notes: { type: String, default: "" },
+        },
+        { _id: false },
+      ),
+    ],
+    scheduleStatus: { type: String, enum: ["provisional", "confirmed"], default: "provisional" },
+    visitorHours: {
+      open: { type: String, default: "11:00" },
+      close: { type: String, default: "20:00" },
+    },
+    contacts: [
+      new Schema<ContactEntry>({
+        name: String,
+        role: { type: String, default: "" },
+        phone: { type: String, default: "" },
+        email: { type: String, default: "" },
+        published: { type: Boolean, default: false },
+        verified: { type: Boolean, default: false },
+        source: { type: String, default: "" },
+      }),
+    ],
+    services: [
+      new Schema<ServiceEntry>({
+        category: { type: String, enum: SERVICE_CATEGORIES },
+        name: String,
+        contactName: { type: String, default: "" },
+        phone: { type: String, default: "" },
+        email: { type: String, default: "" },
+        address: { type: String, default: "" },
+        website: { type: String, default: "" },
+        notes: { type: String, default: "" },
+        published: { type: Boolean, default: false },
+        verified: { type: Boolean, default: false },
+        source: { type: String, default: "" },
+      }),
+    ],
+    faq: [new Schema<FaqEntry>({ question: String, answer: String, published: { type: Boolean, default: true } })],
+    terms: { design: termsSchema, general: termsSchema },
+    map: { url: { type: String, default: null }, venueNotes: { type: String, default: "" } },
+    branding: {
+      primary: String,
+      secondary: String,
+      darkGrey: String,
+      grey: String,
+      tagline: String,
+    },
+    maxLimitedAdmins: { type: Number, default: 10 },
+    supportEmail: { type: String, default: null },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true },
+);
+export const EventConfig = model("EventConfig", eventConfigSchema);
+
+// ---------------------------------------------------------------------------
+// User / Membership
+// ---------------------------------------------------------------------------
+export type UserStatus = "invited" | "active" | "deactivated";
+export interface UserDoc {
+  _id: Types.ObjectId;
+  email: string;
+  name: string;
+  role: Role;
+  status: UserStatus;
+  passwordHash: string | null;
+  mustChangePassword: boolean;
+  sessionVersion: number;
+  failedLogins: number;
+  lockedUntil: Date | null;
+  lastLoginAt: Date | null;
+  passwordChangedAt: Date | null;
+  createdBy: Types.ObjectId | null;
+  deactivatedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const userSchema = new Schema<UserDoc>(
+  {
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    role: { type: String, enum: ROLES, required: true },
+    status: { type: String, enum: ["invited", "active", "deactivated"], default: "invited" },
+    passwordHash: { type: String, default: null },
+    mustChangePassword: { type: Boolean, default: false },
+    sessionVersion: { type: Number, default: 1 },
+    failedLogins: { type: Number, default: 0 },
+    lockedUntil: { type: Date, default: null },
+    lastLoginAt: { type: Date, default: null },
+    passwordChangedAt: { type: Date, default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    deactivatedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+userSchema.index({ role: 1, status: 1 });
+export const User = model("User", userSchema);
+
+export interface MembershipDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  userId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  createdAt: Date;
+}
+const membershipSchema = new Schema<MembershipDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, ref: "Event", required: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    companyId: { type: Schema.Types.ObjectId, ref: "Company", required: true },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+membershipSchema.index({ eventId: 1, companyId: 1 }, { unique: true });
+membershipSchema.index({ eventId: 1, userId: 1 }, { unique: true });
+export const Membership = model("Membership", membershipSchema);
+
+// ---------------------------------------------------------------------------
+// Company profile
+// ---------------------------------------------------------------------------
+export interface AddressDoc {
+  line1: string;
+  line2: string;
+  city: string;
+  state: string;
+  postalCode: string;
+}
+export interface CompanyDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  accountEmail: string;
+  legalName: string;
+  displayName: string;
+  address: AddressDoc;
+  country: string;
+  website: string;
+  contact: { name: string; designation: string; phone: string; email: string };
+  gstin: string;
+  iec: string;
+  billingSameAsAddress: boolean;
+  billingAddress: AddressDoc | null;
+  status: "active" | "cancelled";
+  profileCompletedAt: Date | null;
+  marketing: {
+    publishConsent: boolean;
+    consentAt: Date | null;
+    withdrawnAt: Date | null;
+    commsOptOut: boolean;
+    commsOptOutAt: Date | null;
+  };
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const addressSchema = new Schema<AddressDoc>(
+  {
+    line1: { type: String, default: "" },
+    line2: { type: String, default: "" },
+    city: { type: String, default: "" },
+    state: { type: String, default: "" },
+    postalCode: { type: String, default: "" },
+  },
+  { _id: false },
+);
+const companySchema = new Schema<CompanyDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, ref: "Event", required: true },
+    accountEmail: { type: String, required: true, lowercase: true, trim: true },
+    legalName: { type: String, required: true, trim: true },
+    displayName: { type: String, default: "", trim: true },
+    address: { type: addressSchema, default: () => ({}) },
+    country: { type: String, default: "India" },
+    website: { type: String, default: "" },
+    contact: {
+      name: { type: String, default: "" },
+      designation: { type: String, default: "" },
+      phone: { type: String, default: "" },
+      email: { type: String, default: "" },
+    },
+    gstin: { type: String, default: "" },
+    iec: { type: String, default: "" },
+    billingSameAsAddress: { type: Boolean, default: true },
+    billingAddress: { type: addressSchema, default: null },
+    status: { type: String, enum: ["active", "cancelled"], default: "active" },
+    profileCompletedAt: { type: Date, default: null },
+    marketing: {
+      publishConsent: { type: Boolean, default: false },
+      consentAt: { type: Date, default: null },
+      withdrawnAt: { type: Date, default: null },
+      commsOptOut: { type: Boolean, default: false },
+      commsOptOutAt: { type: Date, default: null },
+    },
+    version: { type: Number, default: 1 },
+  },
+  { timestamps: true },
+);
+companySchema.index({ eventId: 1, accountEmail: 1 }, { unique: true });
+companySchema.index({ eventId: 1, status: 1, legalName: 1 });
+export const Company = model("Company", companySchema);
+
+// ---------------------------------------------------------------------------
+// Stall
+// ---------------------------------------------------------------------------
+export interface StallDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  stallNumber: string;
+  hall: string;
+  zone: string;
+  areaSqm: number;
+  scheme: Scheme;
+  stallKey: string;
+  confirmed: boolean;
+  badgeOverride: number | null;
+  shellAllocation: ShellAllocation | null;
+  version: number;
+  updatedBy: Types.ObjectId | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const stallSchema = new Schema<StallDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, ref: "Event", required: true },
+    companyId: { type: Schema.Types.ObjectId, ref: "Company", required: true },
+    stallNumber: { type: String, required: true, uppercase: true, trim: true },
+    hall: { type: String, required: true, uppercase: true, trim: true },
+    zone: { type: String, default: "" },
+    areaSqm: { type: Number, required: true, min: 0 },
+    scheme: { type: String, enum: SCHEMES, required: true },
+    stallKey: { type: String, required: true },
+    confirmed: { type: Boolean, default: false },
+    badgeOverride: { type: Number, default: null },
+    shellAllocation: {
+      type: new Schema<ShellAllocation>({ table: Number, chair: Number, spotlight: Number, dustbin: Number, socket: Number }, { _id: false }),
+      default: null,
+    },
+    version: { type: Number, default: 1 },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true },
+);
+stallSchema.index({ eventId: 1, companyId: 1 }, { unique: true });
+stallSchema.index({ eventId: 1, stallKey: 1 }); // duplicates are flagged, not blocked
+export const Stall = model("Stall", stallSchema);
+
+// ---------------------------------------------------------------------------
+// Tokens, rate limits, counters
+// ---------------------------------------------------------------------------
+export interface AuthTokenDoc {
+  _id: Types.ObjectId;
+  type: "invite" | "reset";
+  userId: Types.ObjectId;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  revokedAt: Date | null;
+  createdBy: Types.ObjectId | null;
+  purgeAt: Date;
+  createdAt: Date;
+}
+const authTokenSchema = new Schema<AuthTokenDoc>(
+  {
+    type: { type: String, enum: ["invite", "reset"], required: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    tokenHash: { type: String, required: true, unique: true },
+    expiresAt: { type: Date, required: true },
+    usedAt: { type: Date, default: null },
+    revokedAt: { type: Date, default: null },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    purgeAt: { type: Date, required: true },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+authTokenSchema.index({ userId: 1, type: 1 });
+authTokenSchema.index({ purgeAt: 1 }, { expireAfterSeconds: 0 });
+export const AuthToken = model("AuthToken", authTokenSchema);
+
+export interface RateLimitDoc {
+  _id: string;
+  count: number;
+  expiresAt: Date;
+}
+const rateLimitSchema = new Schema<RateLimitDoc>({ _id: String, count: Number, expiresAt: Date }, { versionKey: false });
+rateLimitSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const RateLimit = model("RateLimit", rateLimitSchema);
+
+/** Ledger of applied data migrations; the _id doubles as a lock so a migration runs at most once. */
+export interface MigrationDoc {
+  _id: string;
+  appliedAt: Date;
+  details: Record<string, unknown>;
+}
+const migrationSchema = new Schema<MigrationDoc>({ _id: String, appliedAt: Date, details: { type: Schema.Types.Mixed, default: {} } }, { versionKey: false, minimize: false });
+export const Migration = model("Migration", migrationSchema);
+
+export interface CounterDoc {
+  _id: string;
+  seq: number;
+}
+const counterSchema = new Schema<CounterDoc>({ _id: String, seq: { type: Number, default: 0 } }, { versionKey: false });
+export const Counter = model("Counter", counterSchema);
+
+
+========== src/server/models/forms.ts ==========
+
+import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { ASSET_KINDS, MODULE_KEYS, PASS_TYPES, SUBMISSION_STATUSES, type AssetKind, type ModuleKey, type PassType, type Role, type SubmissionStatus } from "@/lib/constants";
+
+function model<T>(name: string, schema: Schema<T>): Model<T> {
+  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
+}
+
+export interface SubmissionFlag {
+  code: "affected_by_stall_change" | "applicability_changed" | "technical_review" | "over_badge_cap";
+  message: string;
+  at: Date;
+  acknowledged: boolean;
+}
+
+export interface ReviewDoc {
+  revision: number;
+  decision: "approved" | "changes_requested" | "rejected";
+  reason: string;
+  by: Types.ObjectId;
+  byName: string;
+  at: Date;
+}
+
+export interface ModuleSubmissionDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  module: ModuleKey;
+  status: SubmissionStatus;
+  draft: Record<string, unknown> | null;
+  draftSavedAt: Date | null;
+  submitted: Record<string, unknown> | null;
+  totals: Record<string, unknown> | null;
+  revision: number;
+  submittedAt: Date | null;
+  firstSubmittedAt: Date | null;
+  review: ReviewDoc | null;
+  flags: SubmissionFlag[];
+  lastActorRole: Role | null;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const flagSchema = new Schema<SubmissionFlag>(
+  { code: String, message: String, at: Date, acknowledged: { type: Boolean, default: false } },
+  { _id: false },
+);
+const reviewSchema = new Schema<ReviewDoc>(
+  { revision: Number, decision: String, reason: String, by: Schema.Types.ObjectId, byName: String, at: Date },
+  { _id: false },
+);
+
+const moduleSubmissionSchema = new Schema<ModuleSubmissionDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, ref: "Event", required: true },
+    companyId: { type: Schema.Types.ObjectId, ref: "Company", required: true },
+    module: { type: String, enum: MODULE_KEYS, required: true },
+    status: { type: String, enum: SUBMISSION_STATUSES, default: "not_started" },
+    draft: { type: Schema.Types.Mixed, default: null },
+    draftSavedAt: { type: Date, default: null },
+    submitted: { type: Schema.Types.Mixed, default: null },
+    totals: { type: Schema.Types.Mixed, default: null },
+    revision: { type: Number, default: 0 },
+    submittedAt: { type: Date, default: null },
+    firstSubmittedAt: { type: Date, default: null },
+    review: { type: reviewSchema, default: null },
+    flags: { type: [flagSchema], default: [] },
+    lastActorRole: { type: String, default: null },
+    version: { type: Number, default: 0 },
+  },
+  { timestamps: true, minimize: false },
+);
+moduleSubmissionSchema.index({ eventId: 1, companyId: 1, module: 1 }, { unique: true });
+moduleSubmissionSchema.index({ eventId: 1, module: 1, status: 1 });
+export const ModuleSubmission = model("ModuleSubmission", moduleSubmissionSchema);
+
+// ---------------------------------------------------------------------------
+// Revision: immutable snapshot of every submitted / admin-edited version (modules and passes).
+// ---------------------------------------------------------------------------
+export interface RevisionDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  subjectType: "module" | "pass";
+  subjectId: Types.ObjectId;
+  module: ModuleKey | null;
+  passType: PassType | null;
+  revision: number;
+  action: "submitted" | "not_required" | "admin_edit";
+  data: Record<string, unknown> | null;
+  totals: Record<string, unknown> | null;
+  reason: string;
+  actorId: Types.ObjectId;
+  actorRole: Role;
+  actorName: string;
+  createdAt: Date;
+}
+const revisionSchema = new Schema<RevisionDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, required: true },
+    subjectType: { type: String, enum: ["module", "pass"], required: true },
+    subjectId: { type: Schema.Types.ObjectId, required: true },
+    module: { type: String, default: null },
+    passType: { type: String, default: null },
+    revision: { type: Number, required: true },
+    action: { type: String, enum: ["submitted", "not_required", "admin_edit"], required: true },
+    data: { type: Schema.Types.Mixed, default: null },
+    totals: { type: Schema.Types.Mixed, default: null },
+    reason: { type: String, default: "" },
+    actorId: { type: Schema.Types.ObjectId, required: true },
+    actorRole: { type: String, required: true },
+    actorName: { type: String, default: "" },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, minimize: false },
+);
+revisionSchema.index({ subjectType: 1, subjectId: 1, revision: 1 }, { unique: true });
+revisionSchema.index({ eventId: 1, companyId: 1, createdAt: -1 });
+export const Revision = model("Revision", revisionSchema);
+
+// ---------------------------------------------------------------------------
+// Asset (private files)
+// ---------------------------------------------------------------------------
+export interface AssetDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId | null;
+  kind: AssetKind;
+  storageKey: string;
+  originalName: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  scanStatus: "not_scanned" | "clean" | "infected";
+  uploadedBy: Types.ObjectId;
+  deletedAt: Date | null;
+  createdAt: Date;
+}
+const assetSchema = new Schema<AssetDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, default: null },
+    kind: { type: String, enum: ASSET_KINDS, required: true },
+    storageKey: { type: String, required: true, unique: true },
+    originalName: { type: String, required: true },
+    mime: { type: String, required: true },
+    size: { type: Number, required: true },
+    sha256: { type: String, required: true },
+    scanStatus: { type: String, enum: ["not_scanned", "clean", "infected"], default: "not_scanned" },
+    uploadedBy: { type: Schema.Types.ObjectId, required: true },
+    deletedAt: { type: Date, default: null },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+assetSchema.index({ eventId: 1, companyId: 1, kind: 1 });
+export const Asset = model("Asset", assetSchema);
+
+// ---------------------------------------------------------------------------
+// Furniture catalogue
+// ---------------------------------------------------------------------------
+export interface CatalogueItemDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  name: string;
+  description: string;
+  unitPricePaise: number;
+  unitPriceCents?: number | null;
+  enabled: boolean;
+  order: number;
+  imageAssetId: Types.ObjectId | null;
+  defaultImage: string;
+  imageCredit: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const catalogueItemSchema = new Schema<CatalogueItemDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    name: { type: String, required: true, trim: true },
+    description: { type: String, default: "" },
+    unitPricePaise: { type: Number, required: true, min: 0 },
+    unitPriceCents: { type: Number, min: 0, default: null },
+    enabled: { type: Boolean, default: true },
+    order: { type: Number, default: 0 },
+    imageAssetId: { type: Schema.Types.ObjectId, default: null },
+    defaultImage: { type: String, default: "" },
+    imageCredit: { type: String, default: "" },
+  },
+  { timestamps: true },
+);
+catalogueItemSchema.index({ eventId: 1, order: 1 });
+catalogueItemSchema.index({ eventId: 1, name: 1 }, { unique: true });
+export const CatalogueItem = model("CatalogueItem", catalogueItemSchema);
+
+// ---------------------------------------------------------------------------
+// FormUnlock — per-company, per-module deadline override.
+// ---------------------------------------------------------------------------
+export interface FormUnlockDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  module: ModuleKey;
+  reason: string;
+  expiresAt: Date;
+  createdBy: Types.ObjectId;
+  createdByName: string;
+  revokedAt: Date | null;
+  revokedBy: Types.ObjectId | null;
+  createdAt: Date;
+}
+const formUnlockSchema = new Schema<FormUnlockDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, required: true },
+    module: { type: String, enum: MODULE_KEYS, required: true },
+    reason: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+    createdBy: { type: Schema.Types.ObjectId, required: true },
+    createdByName: { type: String, default: "" },
+    revokedAt: { type: Date, default: null },
+    revokedBy: { type: Schema.Types.ObjectId, default: null },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+formUnlockSchema.index({ eventId: 1, companyId: 1, module: 1, expiresAt: -1 });
+export const FormUnlock = model("FormUnlock", formUnlockSchema);
+
+// ---------------------------------------------------------------------------
+// Approval history (decisions bound to a revision/version).
+// ---------------------------------------------------------------------------
+export interface ApprovalDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  subjectType: "module" | "pass";
+  subjectId: Types.ObjectId;
+  module: ModuleKey | null;
+  passType: PassType | null;
+  revision: number;
+  decision: "approved" | "changes_requested" | "rejected" | "revoked";
+  reason: string;
+  actorId: Types.ObjectId;
+  actorName: string;
+  createdAt: Date;
+}
+const approvalSchema = new Schema<ApprovalDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, required: true },
+    subjectType: { type: String, enum: ["module", "pass"], required: true },
+    subjectId: { type: Schema.Types.ObjectId, required: true },
+    module: { type: String, default: null },
+    passType: { type: String, enum: [...PASS_TYPES, null], default: null },
+    revision: { type: Number, required: true },
+    decision: { type: String, enum: ["approved", "changes_requested", "rejected", "revoked"], required: true },
+    reason: { type: String, default: "" },
+    actorId: { type: Schema.Types.ObjectId, required: true },
+    actorName: { type: String, default: "" },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+approvalSchema.index({ subjectType: 1, subjectId: 1, createdAt: -1 });
+approvalSchema.index({ eventId: 1, createdAt: -1 });
+export const Approval = model("Approval", approvalSchema);
+
+
+========== src/server/models/index.ts ==========
+
+export * from "./core";
+export * from "./forms";
+export * from "./ops";
+
+
+========== src/server/models/ops.ts ==========
+
+﻿import mongoose, { Schema, type Model, type Types } from "mongoose";
+import { PASS_STATUSES, PASS_TYPES, type PassStatus, type PassType, type Role } from "@/lib/constants";
+import type { PassDraft } from "@/lib/schemas";
+import type { ReconciliationWarning } from "@/lib/calc";
+
+function model<T>(name: string, schema: Schema<T>): Model<T> {
+  return (mongoose.models[name] as Model<T>) ?? mongoose.model<T>(name, schema);
+}
+
+// ---------------------------------------------------------------------------
+// Pass
+// ---------------------------------------------------------------------------
+export interface PassDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  type: PassType;
+  /** `<companyId>:<type>` for one-per-company pass types, null for temporary removal passes. */
+  singletonKey: string | null;
+  passNumber: string;
+  seq: number;
+  status: PassStatus;
+  /** Number of submitted versions. */
+  version: number;
+  draft: PassDraft;
+  draftSavedAt: Date | null;
+  submitted: PassDraft | null;
+  submittedAt: Date | null;
+  approvedVersion: number | null;
+  approvedAt: Date | null;
+  approvedBy: Types.ObjectId | null;
+  approvedByName: string;
+  /** Random nonce for the current approval; the QR token is an HMAC over (pass, version, nonce). Cleared on revision/revocation. */
+  verifyNonce: string | null;
+  reviewReason: string;
+  revokedAt: Date | null;
+  revokedReason: string;
+  warnings: ReconciliationWarning[];
+  docVersion: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const passSchema = new Schema<PassDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, required: true },
+    type: { type: String, enum: PASS_TYPES, required: true },
+    singletonKey: { type: String, default: null },
+    passNumber: { type: String, required: true },
+    seq: { type: Number, required: true },
+    status: { type: String, enum: PASS_STATUSES, default: "draft" },
+    version: { type: Number, default: 0 },
+    draft: { type: Schema.Types.Mixed, default: () => ({ items: [] }) },
+    draftSavedAt: { type: Date, default: null },
+    submitted: { type: Schema.Types.Mixed, default: null },
+    submittedAt: { type: Date, default: null },
+    approvedVersion: { type: Number, default: null },
+    approvedAt: { type: Date, default: null },
+    approvedBy: { type: Schema.Types.ObjectId, default: null },
+    approvedByName: { type: String, default: "" },
+    verifyNonce: { type: String, default: null },
+    reviewReason: { type: String, default: "" },
+    revokedAt: { type: Date, default: null },
+    revokedReason: { type: String, default: "" },
+    warnings: { type: Schema.Types.Mixed, default: () => [] },
+    docVersion: { type: Number, default: 0 },
+  },
+  { timestamps: true, minimize: false },
+);
+passSchema.index({ eventId: 1, passNumber: 1 }, { unique: true });
+passSchema.index({ eventId: 1, singletonKey: 1 }, { unique: true, partialFilterExpression: { singletonKey: { $type: "string" } } });
+passSchema.index({ eventId: 1, companyId: 1, type: 1 });
+passSchema.index({ eventId: 1, status: 1 });
+export const Pass = model("Pass", passSchema);
+
+// ---------------------------------------------------------------------------
+// Clearance â€” manual confirmations recorded by admins (no ledger, no payment module).
+// ---------------------------------------------------------------------------
+export interface Confirmation {
+  value: boolean;
+  by: Types.ObjectId | null;
+  byName: string;
+  at: Date | null;
+  note: string;
+}
+export interface ClearanceDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  fullPayment: Confirmation;
+  organizerDues: Confirmation;
+  contractorDues: Confirmation & { notApplicable: boolean };
+  exitReleased: Confirmation;
+  bonafideReleased: Confirmation;
+  /** Assigned once, on first issue; stable afterwards. */
+  documentNumbers: { possession: string | null; bonafide: string | null };
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const confirmationDef = {
+  value: { type: Boolean, default: false },
+  by: { type: Schema.Types.ObjectId, default: null },
+  byName: { type: String, default: "" },
+  at: { type: Date, default: null },
+  note: { type: String, default: "" },
+};
+const clearanceSchema = new Schema<ClearanceDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, required: true },
+    fullPayment: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
+    organizerDues: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
+    contractorDues: { type: new Schema({ ...confirmationDef, notApplicable: { type: Boolean, default: false } }, { _id: false }), default: () => ({}) },
+    exitReleased: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
+    bonafideReleased: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
+    documentNumbers: {
+      possession: { type: String, default: null },
+      bonafide: { type: String, default: null },
+    },
+    version: { type: Number, default: 0 },
+  },
+  { timestamps: true },
+);
+clearanceSchema.index({ eventId: 1, companyId: 1 }, { unique: true });
+export const Clearance = model("Clearance", clearanceSchema);
+
+// ---------------------------------------------------------------------------
+// In-app notifications
+// ---------------------------------------------------------------------------
+export interface NotificationDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  userId: Types.ObjectId;
+  companyId: Types.ObjectId | null;
+  title: string;
+  body: string;
+  link: string;
+  readAt: Date | null;
+  idempotencyKey: string | null;
+  createdAt: Date;
+}
+const notificationSchema = new Schema<NotificationDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    userId: { type: Schema.Types.ObjectId, required: true },
+    companyId: { type: Schema.Types.ObjectId, default: null },
+    title: { type: String, required: true },
+    body: { type: String, default: "" },
+    link: { type: String, default: "" },
+    readAt: { type: Date, default: null },
+    idempotencyKey: { type: String, default: null },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 });
+notificationSchema.index({ idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } });
+export const Notification = model("Notification", notificationSchema);
+
+// ---------------------------------------------------------------------------
+// Durable outbox for external delivery (email / WhatsApp)
+// ---------------------------------------------------------------------------
+export type OutboxStatus = "pending" | "processing" | "sent" | "simulated" | "failed" | "skipped";
+export interface OutboxDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId | null;
+  channel: "email" | "whatsapp";
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  category: "transactional" | "marketing";
+  template: string;
+  idempotencyKey: string;
+  status: OutboxStatus;
+  attempts: number;
+  nextAttemptAt: Date;
+  lockedUntil: Date | null;
+  lastError: string;
+  provider: string;
+  providerMessageId: string;
+  deliveredAt: Date | null;
+  companyId: Types.ObjectId | null;
+  userId: Types.ObjectId | null;
+  announcementId: Types.ObjectId | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const outboxSchema = new Schema<OutboxDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, default: null },
+    channel: { type: String, enum: ["email", "whatsapp"], required: true },
+    to: { type: String, required: true },
+    subject: { type: String, default: "" },
+    text: { type: String, default: "" },
+    html: { type: String, default: "" },
+    category: { type: String, enum: ["transactional", "marketing"], default: "transactional" },
+    template: { type: String, default: "" },
+    idempotencyKey: { type: String, required: true, unique: true },
+    status: { type: String, enum: ["pending", "processing", "sent", "simulated", "failed", "skipped"], default: "pending" },
+    attempts: { type: Number, default: 0 },
+    nextAttemptAt: { type: Date, default: () => new Date() },
+    lockedUntil: { type: Date, default: null },
+    lastError: { type: String, default: "" },
+    provider: { type: String, default: "" },
+    providerMessageId: { type: String, default: "" },
+    deliveredAt: { type: Date, default: null },
+    companyId: { type: Schema.Types.ObjectId, default: null },
+    userId: { type: Schema.Types.ObjectId, default: null },
+    announcementId: { type: Schema.Types.ObjectId, default: null },
+  },
+  { timestamps: true },
+);
+outboxSchema.index({ status: 1, nextAttemptAt: 1 });
+outboxSchema.index({ eventId: 1, createdAt: -1 });
+outboxSchema.index({ announcementId: 1 });
+export const Outbox = model("Outbox", outboxSchema);
+
+// ---------------------------------------------------------------------------
+// Announcements & reminders
+// ---------------------------------------------------------------------------
+export interface AnnouncementDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  kind: "announcement" | "reminder";
+  title: string;
+  body: string;
+  category: "transactional" | "marketing";
+  audience: "all" | "selected";
+  companyIds: Types.ObjectId[];
+  channels: ("in_app" | "email" | "whatsapp")[];
+  module: string | null;
+  recipients: number;
+  skippedOptOut: number;
+  createdBy: Types.ObjectId;
+  createdByName: string;
+  requestKey: string | null;
+  createdAt: Date;
+}
+const announcementSchema = new Schema<AnnouncementDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true },
+    requestKey: { type: String, default: null },
+    kind: { type: String, enum: ["announcement", "reminder"], default: "announcement" },
+    title: { type: String, required: true },
+    body: { type: String, required: true },
+    category: { type: String, enum: ["transactional", "marketing"], default: "transactional" },
+    audience: { type: String, enum: ["all", "selected"], default: "all" },
+    companyIds: { type: [Schema.Types.ObjectId], default: [] },
+    channels: { type: [String], default: ["in_app"] },
+    module: { type: String, default: null },
+    recipients: { type: Number, default: 0 },
+    skippedOptOut: { type: Number, default: 0 },
+    createdBy: { type: Schema.Types.ObjectId, required: true },
+    createdByName: { type: String, default: "" },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+announcementSchema.index({ eventId: 1, createdAt: -1 });
+announcementSchema.index({ eventId: 1, requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: "string" } } });
+export const Announcement = model("Announcement", announcementSchema);
+
+// ---------------------------------------------------------------------------
+// Audit trail
+// ---------------------------------------------------------------------------
+export interface AuditEventDoc {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId | null;
+  actorId: Types.ObjectId | null;
+  actorRole: Role | "system";
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  companyId: Types.ObjectId | null;
+  details: Record<string, unknown>;
+  ip: string;
+  createdAt: Date;
+}
+const auditSchema = new Schema<AuditEventDoc>(
+  {
+    eventId: { type: Schema.Types.ObjectId, default: null },
+    actorId: { type: Schema.Types.ObjectId, default: null },
+    actorRole: { type: String, required: true },
+    actorEmail: { type: String, default: "" },
+    action: { type: String, required: true },
+    targetType: { type: String, default: "" },
+    targetId: { type: String, default: "" },
+    companyId: { type: Schema.Types.ObjectId, default: null },
+    details: { type: Schema.Types.Mixed, default: {} },
+    ip: { type: String, default: "" },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, minimize: false },
+);
+auditSchema.index({ eventId: 1, createdAt: -1 });
+auditSchema.index({ companyId: 1, createdAt: -1 });
+auditSchema.index({ action: 1, createdAt: -1 });
+export const AuditEvent = model("AuditEvent", auditSchema);
+

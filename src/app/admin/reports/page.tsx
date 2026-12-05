@@ -14,6 +14,7 @@ import { requireAdminPage } from "@/server/session";
 import { REPORTS } from "@/server/reports/definitions";
 import { Company } from "@/server/models";
 import { oid } from "@/server/actor";
+import { DownloadForm } from "@/components/download-form";
 
 import {
   Alert,
@@ -215,11 +216,10 @@ export default async function ReportsPage({
               />
 
               <CardBody className="mt-auto">
-                <form
-                  method="post"
-                  action="/api/reports"
-                  className="min-w-0 space-y-4"
-                >
+             <DownloadForm
+  action="/api/reports"
+  className="min-w-0 space-y-4"
+>
                   <input
                     type="hidden"
                     name="key"
@@ -312,7 +312,7 @@ export default async function ReportsPage({
                       PDF
                     </Button>
                   </div>
-                </form>
+              </DownloadForm>
               </CardBody>
             </Card>
           ))}
@@ -340,11 +340,10 @@ export default async function ReportsPage({
             />
 
             <CardBody className="mt-auto">
-              <form
-                method="post"
-                action="/api/exports/media"
-                className="min-w-0 space-y-4"
-              >
+           <DownloadForm
+  action="/api/reports"
+  className="min-w-0 space-y-4"
+>
                 {selectedIds.map((id) => (
                   <input
                     key={id}
@@ -400,7 +399,7 @@ export default async function ReportsPage({
                     Download ZIP
                   </Button>
                 </div>
-              </form>
+           </DownloadForm>
             </CardBody>
           </Card>
         </section>

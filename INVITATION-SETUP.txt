@@ -1,0 +1,16 @@
+FUTUREX — PERSONALIZED EXHIBITOR INVITATION
+
+Extract the src, public and tests folders into the existing Futurex project root. Replace src/app/portal/layout.tsx only; other entries are new files. Review git diff before committing. Do not replace package.json, lockfile or .env.
+
+Route: /portal/downloads. Company name comes from Company.displayName or legalName; initial hall and stall number come from Stall. Existing Directory and Marketing logo is read via a new authenticated, company-scoped same-origin endpoint. Replacement logo and edited hall/stall are only for this invitation, not saved to database. Logo upload accepts PNG/JPEG/WebP up to 5 MB and 25 megapixels. Both hall/stall fields accept up to 40 characters, including punctuation. Uses existing Montserrat 700 CSS, no new dependency. Uncovered glyphs may use browser fallback. Original PNG is included byte-for-byte. The stray editing caret is covered only in rendered output. Longer values reflow their labels within the original bars.
+
+Verification: syntax transpilation and standalone helper assertions performed; full Next.js typecheck, Vitest, browser E2E, Cloudflare build and live deployment must be run in original project.
+
+Commands (Git Bash):
+npm run typecheck
+npx vitest run tests/unit/invitation.test.ts
+npm run check
+npx playwright test tests/e2e/invitation.spec.ts --project=desktop
+npm run cf:build
+
+Review Git diff and test portal before pushing. The original source archive was a tar despite the zip extension; this patch is a standard ZIP.
