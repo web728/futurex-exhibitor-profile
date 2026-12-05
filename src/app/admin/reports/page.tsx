@@ -341,7 +341,7 @@ export default async function ReportsPage({
 
             <CardBody className="mt-auto">
            <DownloadForm
-  action="/api/reports"
+  action="/api/exports/media"
   className="min-w-0 space-y-4"
 >
                 {selectedIds.map((id) => (
