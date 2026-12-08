@@ -122,6 +122,28 @@ const clearanceSchema = new Schema<ClearanceDoc>(
 clearanceSchema.index({ eventId: 1, companyId: 1 }, { unique: true });
 export const Clearance = model("Clearance", clearanceSchema);
 
+/** Private, immutable copy of a PDF for one issuance. Never exposed as a public asset. */
+export interface OfficialDocumentSnapshotDoc {
+  _id: string;
+  eventId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  kind: "possession" | "bonafide";
+  issuedAt: Date;
+  filename: string;
+  pdfBase64: string;
+}
+const officialDocumentSnapshotSchema = new Schema<OfficialDocumentSnapshotDoc>({
+  _id: { type: String, required: true },
+  eventId: { type: Schema.Types.ObjectId, required: true },
+  companyId: { type: Schema.Types.ObjectId, required: true },
+  kind: { type: String, enum: ["possession", "bonafide"], required: true },
+  issuedAt: { type: Date, required: true },
+  filename: { type: String, required: true },
+  pdfBase64: { type: String, required: true },
+});
+export const OfficialDocumentSnapshot = model("OfficialDocumentSnapshot", officialDocumentSnapshotSchema);
+
+
 // ---------------------------------------------------------------------------
 // In-app notifications
 // ---------------------------------------------------------------------------
@@ -180,6 +202,8 @@ export interface OutboxDoc {
   companyId: Types.ObjectId | null;
   userId: Types.ObjectId | null;
   announcementId: Types.ObjectId | null;
+  documentKind?: "possession" | "bonafide" | null;
+  documentIssuedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -205,6 +229,8 @@ const outboxSchema = new Schema<OutboxDoc>(
     companyId: { type: Schema.Types.ObjectId, default: null },
     userId: { type: Schema.Types.ObjectId, default: null },
     announcementId: { type: Schema.Types.ObjectId, default: null },
+    documentKind: { type: String, enum: ["possession", "bonafide"], default: null },
+    documentIssuedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

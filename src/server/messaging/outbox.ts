@@ -21,6 +21,8 @@ export interface EnqueueInput {
   companyId?: string | Types.ObjectId | null;
   userId?: string | Types.ObjectId | null;
   announcementId?: string | Types.ObjectId | null;
+  documentKind?: "possession" | "bonafide";
+  documentIssuedAt?: Date;
 }
 
 const toOid = (
@@ -54,6 +56,8 @@ export async function enqueue(
         companyId: toOid(input.companyId),
         userId: toOid(input.userId),
         announcementId: toOid(input.announcementId),
+        documentKind: input.documentKind ?? null,
+        documentIssuedAt: input.documentIssuedAt ?? null,
       },
     },
     { upsert: true },
@@ -245,6 +249,9 @@ export async function processOutbox(
               subject: msg.subject,
               text: msg.text,
               html: msg.html,
+              attachments: msg.documentKind
+                ? await (await import("@/server/services/official-documents")).documentEmailAttachment(msg)
+                : undefined,
               idempotencyKey: msg.idempotencyKey,
             })
           : await whatsapp.send({

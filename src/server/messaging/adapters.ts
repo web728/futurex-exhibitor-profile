@@ -19,6 +19,7 @@ export interface OutgoingEmail {
   subject: string;
   text: string;
   html: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
   idempotencyKey: string;
 }
 
@@ -205,6 +206,8 @@ export class SmtpEmailAdapter
         text: message.text,
 
         html: message.html,
+
+        attachments: message.attachments,
 
         headers: {
           "X-Futurex-Idempotency-Key":

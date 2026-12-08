@@ -524,10 +524,13 @@ export async function reviewModule(
     }
   }
   const now = new Date();
+  // Preserve the issuance when an identical possession revision is reconfirmed.
+  const issuedAt = module === "possession" && decision === "approved" && sub.status === "approved" && sub.review?.revision === revision
+    ? sub.review.at ?? now : now;
   const res = await ModuleSubmission.updateOne(
     { _id: sub._id, version: sub.version, revision },
     {
-      $set: { status: decision, review: { revision, decision, reason: reason.trim(), by: oid(actor.userId), byName: actor.name, at: now } },
+      $set: { status: decision, review: { revision, decision, reason: reason.trim(), by: oid(actor.userId), byName: actor.name, at: issuedAt } },
       $inc: { version: 1 },
     },
   );
@@ -548,9 +551,10 @@ export async function reviewModule(
   const label = decision === "approved" ? "approved" : decision === "rejected" ? "rejected" : "needs changes";
   await notifyCompany(ctx.eventId, ctx.companyId, {
     title: `${MODULE_LABELS[module]} ${label}`,
-    body: decision === "approved" ? `Your ${MODULE_LABELS[module]} (revision ${revision}) was approved.` : `Your ${MODULE_LABELS[module]} (revision ${revision}) ${label}. Reason: ${reason.trim()}`,
-    link: `/portal/${MODULE_PATHS[module]}`,
-    key: `module-review:${sub._id}:${revision}:${decision}`,
+    body: decision === "approved" ? `Your ${MODULE_LABELS[module]} (revision ${revision}) was approved.${module === "possession" ? " Your official PDF is attached and available in Downloads & Resources." : ""}` : `Your ${MODULE_LABELS[module]} (revision ${revision}) ${label}. Reason: ${reason.trim()}`,
+    link: module === "possession" && decision === "approved" ? "/portal/downloads#official-documents" : `/portal/${MODULE_PATHS[module]}`,
+    key: module === "possession" && decision === "approved" ? `module-review:${sub._id}:${revision}:${decision}:${issuedAt.getTime()}` : `module-review:${sub._id}:${revision}:${decision}`,
+    ...(module === "possession" && decision === "approved" ? { documentKind: "possession" as const, documentIssuedAt: issuedAt } : {}),
   });
 }
 

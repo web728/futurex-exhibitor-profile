@@ -3,6 +3,8 @@ import { requireExhibitorPage } from "@/server/session";
 import { Company, Stall, ModuleSubmission, Asset } from "@/server/models";
 import { oid, resolveCompanyId } from "@/server/actor";
 import { notFound } from "@/server/errors";
+import { documentAvailability } from "@/server/services/clearance";
+import { OfficialDocuments } from "./official-documents";
 import { PageHeader } from "@/components/ui";
 import { canDownloadShellSpecifications } from "@/lib/download-resources";
 import { ShellSpecifications } from "./shell-specifications";
@@ -15,10 +17,11 @@ export default async function DownloadsPage() {
   const actor = await requireExhibitorPage();
   const companyId = resolveCompanyId(actor);
   const eventId = oid(actor.eventId);
-  const [company, stall, catalogue] = await Promise.all([
+  const [company, stall, catalogue, availability] = await Promise.all([
     Company.findOne({ _id: companyId, eventId }, { legalName: 1, displayName: 1 }).lean(),
     Stall.findOne({ eventId, companyId }, { hall: 1, stallNumber: 1, scheme: 1 }).lean(),
     ModuleSubmission.findOne({ eventId, companyId, module: "catalogue" }, { draft: 1, submitted: 1 }).lean(),
+    documentAvailability(actor.eventId, companyId.toString()),
   ]);
   if (!company) throw notFound("Company not found.");
   const logoId = (catalogue?.draft ?? catalogue?.submitted)?.logoAssetId;
@@ -43,6 +46,7 @@ export default async function DownloadsPage() {
           {shell && <ShellSpecifications />}
         </div>
       </section>
+      <OfficialDocuments documents={availability.documents} />
       <p className="border-t border-line pt-5 text-xs text-steel"><strong>Need assistance?</strong> For exhibition-related queries, visit the <a href="https://www.odishaminingexpo.com" target="_blank" rel="noopener noreferrer" className="font-semibold underline">official expo website</a>.</p>
     </div>
   );

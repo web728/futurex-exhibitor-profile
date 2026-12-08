@@ -1,0 +1,31 @@
+FUTUREX EXHIBITOR CONNECT — REPORTS / DOCUMENTS / EMAIL UPDATE
+
+INSTALL
+1. Back up or commit existing working changes. Stop npm run dev.
+2. Extract this ZIP and merge src/ and tests/ into your existing project root. Replace the listed files, do not delete other files. This is a targeted patch, not a full replacement project.
+3. npm run typecheck
+4. npx vitest run tests/unit/request-origin.test.ts tests/integration/official-documents.test.ts
+5. npm run dev
+6. After testing, npm run check and npm run cf:build.
+
+REPORTS
+- Explicit same-origin fetch referrer policy, plus guarded acceptance of missing/opaque Origin only when browser Sec-Fetch-Site proves same-origin. Explicit invalid or foreign origins, sibling origins and cross-site requests are rejected. Login/reset no-referrer policy stays unchanged.
+- Existing report and media endpoints, request form data, and admin auth unchanged. ZIP downloads still use the existing client Blob path; large archives can consume browser memory.
+- Test fresh login -> admin reports -> first-click Excel/PDF for all/selected exhibitors; test Media ZIP and existing file upload. Repeat on Vercel and Cloudflare. APP_URL must match the public deployment. If an error persists, capture request Origin and Sec-Fetch-Site (not cookies or auth tokens).
+
+DOCUMENTS
+- Downloads & Resources now contains Stall Possession Authorization and Bonafide Exhibitor Certificate cards with status, number, date, view and download. Pending authorization links to the original form. The previous /portal/documents URL redirects to the new section. Removed only its duplicate sidebar entry.
+- Existing invitation editor, logo coordinates, template, Shell Scheme-only specifications and approval conditions remain unchanged.
+- The first successful PDF generation for each issuance is stored in a private MongoDB OfficialDocumentSnapshot collection. Later downloads and email attachments read exactly those bytes. It is a snapshot of the document at first render, not at the instant of approval; future profile edits do not alter that issued copy. Reissue if a corrected official copy is needed. New collection and optional outbox fields are additive; no destructive migration is required. Include the snapshot collection in backups.
+
+EMAIL
+- New possession approvals and bonafide releases queue PDF attachments via existing email outbox. Admin approval does not synchronously generate PDF or send SMTP. Existing provider, retry and idempotency flow is reused. Same issuance reconfirmation reuses the job key. Worker verifies current company, membership, recipient and issuance before attaching. Withdrawn/replaced documents cannot be sent by a later retry. Previously delivered files cannot be recalled.
+- Already approved documents are not bulk emailed automatically. Existing queued jobs without attachment metadata are not rewritten. Other emails, including gate-pass emails, are unchanged.
+- Check Admin Communications for pending/sent/failed. Real delivery requires EMAIL_PROVIDER=smtp, working existing SMTP configuration and a functioning outbox worker/scheduler. Local provider only simulates. A PDF render failure follows the existing queue retry path, not an attachment-free fallback. SMTP acceptance is not inbox delivery confirmation.
+- Test with a controlled exhibitor account: approve possession, confirm full payment and release bonafide; verify both attachments and portal downloads; compare SHA-256 hashes; withdraw a pending release and ensure it cannot send later.
+
+VERIFICATION IN THIS ENVIRONMENT
+- 17 source/test files transpiled without syntax diagnostics using installed TypeScript.
+- 19 direct origin-validator assertions passed using Node Request/Headers.
+- Original invitation source and artwork, and reports page, byte-identical to uploaded archive.
+- Full project dependency-aware typecheck, Vitest integration tests, actual SMTP delivery, browser and Cloudflare/Vercel builds NOT run here (project dependencies/services unavailable). Run them before deployment.

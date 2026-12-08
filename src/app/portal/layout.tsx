@@ -35,7 +35,6 @@ export default async function PortalLayout({ children }: { children: React.React
     { href: "/portal/passes/entry", label: PASS_TYPE_LABELS.material_entry, icon: "entryPass", section: "On Site" },
     { href: "/portal/passes/removal", label: PASS_TYPE_LABELS.temporary_removal, icon: "removalPass", section: "On Site" },
     { href: "/portal/passes/exit", label: PASS_TYPE_LABELS.exit, icon: "exitPass", section: "On Site" },
-    { href: "/portal/documents", label: "Documents", icon: "documents", section: "On Site" },
     { href: "/portal/downloads", label: "Downloads & Resources", icon: "documents", section: "Information" },
     { href: "/portal/notifications", label: "Notifications", icon: "notifications", badge: unread || null, section: "Information" },
     { href: "/portal/schedule", label: "Exhibition Schedule", icon: "schedule", section: "Information" },

@@ -13,6 +13,8 @@ export interface NotifyPayload {
   email?: boolean;
   category?: "transactional" | "marketing";
   companyId?: string | Types.ObjectId | null;
+  documentKind?: "possession" | "bonafide";
+  documentIssuedAt?: Date;
 }
 
 async function deliver(eventId: Types.ObjectId, users: Pick<UserDoc, "_id" | "email" | "status">[], p: NotifyPayload) {
@@ -53,6 +55,8 @@ async function deliver(eventId: Types.ObjectId, users: Pick<UserDoc, "_id" | "em
         eventId,
         companyId: p.companyId ?? null,
         userId: u._id,
+        documentKind: p.documentKind,
+        documentIssuedAt: p.documentIssuedAt,
       });
     }
   }

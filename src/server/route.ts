@@ -7,97 +7,11 @@ import { requireActor } from "@/server/session";
 import { AppError } from "@/server/errors";
 import type { Actor } from "@/server/actor";
 
-/**
- * Normalize a valid HTTP(S) origin.
- */
-function normalizeOrigin(value: string | null): string | null {
-  if (!value) return null;
+import { assertRequestOrigin } from "@/server/security/request-origin";
 
-  try {
-    const url = new URL(value.trim());
-
-    if (
-      url.protocol !== "http:" &&
-      url.protocol !== "https:"
-    ) {
-      return null;
-    }
-
-    if (url.username || url.password) {
-      return null;
-    }
-
-    return url.origin.toLowerCase();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * CSRF defence for non-Server-Action POST requests.
- *
- * Explicitly reject invalid, opaque and cross-site origins.
- * Support localhost and configured production deployments.
- */
+/** CSRF defence for non-Server-Action POSTs. */
 export function assertSameOrigin(req: Request) {
-  const rawOrigin = req.headers.get("origin");
-
-  const fetchSite = req.headers
-    .get("sec-fetch-site")
-    ?.trim()
-    .toLowerCase();
-
-  if (fetchSite === "cross-site") {
-    throw new AppError(
-      "Cross-site request blocked.",
-      "forbidden",
-      403,
-    );
-  }
-
-  if (!rawOrigin) {
-    throw new AppError(
-      "Missing origin.",
-      "forbidden",
-      403,
-    );
-  }
-
-  const origin = normalizeOrigin(rawOrigin);
-
-  if (!origin) {
-    throw new AppError(
-      "Bad origin.",
-      "forbidden",
-      403,
-    );
-  }
-
-  const allowed = new Set<string>();
-
-  // Current request origin.
-  const requestOrigin = normalizeOrigin(req.url);
-
-  if (requestOrigin) {
-    allowed.add(requestOrigin);
-  }
-
-  // Explicitly configured application origin.
-  const configuredOrigin = normalizeOrigin(
-    process.env.APP_URL ?? null,
-  );
-
-  if (configuredOrigin) {
-    allowed.add(configuredOrigin);
-  }
-
-  if (!allowed.has(origin)) {
-    throw new AppError(
-      "Cross-site request blocked.",
-      "forbidden",
-      403,
-    );
-  }
+  assertRequestOrigin(req, process.env.APP_URL);
 }
 
 export function routeHandler<Ctx>(

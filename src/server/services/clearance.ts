@@ -36,11 +36,14 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
   if (!value && (field === "organizerDues" || field === "contractorDues") && current.exitReleased?.value) throw badRequest("Withdraw the exit release first.");
 
   const now = new Date();
+  // Reconfirming an already released certificate preserves its issuance and outbox key.
+  const issuedAt = value && field === "bonafideReleased" && current.bonafideReleased?.value
+    ? current.bonafideReleased.at ?? now : now;
   const set: Record<string, unknown> = {
     [`${field}.value`]: value,
     [`${field}.by`]: oid(actor.userId),
     [`${field}.byName`]: actor.name,
-    [`${field}.at`]: now,
+    [`${field}.at`]: issuedAt,
     [`${field}.note`]: note.slice(0, 500),
   };
   if (field === "contractorDues") set["contractorDues.notApplicable"] = notApplicable && !value ? true : notApplicable;
@@ -51,7 +54,7 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
     await notifyCompany(eventId, cid, { title: "Exit pass clearance confirmed", body: "Dues clearance is confirmed. If you have already submitted your exit pass, the organizer can now approve it. Otherwise, submit your details for approval.", link: "/portal/passes", key: `exit-released:${cid}:${now.getTime()}` });
   }
   if (value && field === "bonafideReleased") {
-    await notifyCompany(eventId, cid, { title: "Bonafide exhibitor certificate available", body: "Your bonafide exhibitor certificate can now be downloaded from the portal.", link: "/portal/documents", key: `bonafide:${cid}:${now.getTime()}` });
+    await notifyCompany(eventId, cid, { title: "Bonafide exhibitor certificate available", body: "Your bonafide exhibitor certificate is attached and can also be downloaded from the portal.", link: "/portal/downloads#official-documents", key: `bonafide:${cid}:${issuedAt.getTime()}`, documentKind: "bonafide", documentIssuedAt: issuedAt });
   }
   return LABELS[field];
 }

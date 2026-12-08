@@ -102,6 +102,7 @@ export function DownloadForm({
         body: formData,
         credentials: "same-origin",
         mode: "same-origin",
+        referrerPolicy: "same-origin",
         cache: "no-store",
         redirect: "error",
       });
