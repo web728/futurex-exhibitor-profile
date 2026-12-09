@@ -28,20 +28,21 @@ export function ModuleForm({ moduleKey, page, mode }: { moduleKey: ModuleKey; pa
   const scheme = page.bundle.stall?.scheme ?? "";
   switch (moduleKey) {
     case "fascia":
-      return <FasciaForm view={frame<FasciaData>(data)} mode={mode} />;
+      return <FasciaForm key={`${v.companyId}:${moduleKey}`} view={frame<FasciaData>(data)} mode={mode} />;
     case "furniture":
-      return <FurnitureForm view={frame<FurnitureData>(data)} mode={mode} catalogue={page.extra.catalogue as CatalogueEntry[]} gstBps={page.config.gstBps} currency={page.config.currency} />;
+      return <FurnitureForm key={`${v.companyId}:${moduleKey}`} view={frame<FurnitureData>(data)} mode={mode} catalogue={page.extra.catalogue as CatalogueEntry[]} gstBps={page.config.gstBps} currency={page.config.currency} />;
     case "power":
-      return <PowerForm view={frame<PowerData>(data)} mode={mode} rates={page.config.power} gstBps={page.config.gstBps} currency={page.config.currency} />;
+      return <PowerForm key={`${v.companyId}:${moduleKey}`} view={frame<PowerData>(data)} mode={mode} rates={page.config.power} gstBps={page.config.gstBps} currency={page.config.currency} />;
     case "badges":
-      return <BadgesForm view={frame<BadgesData>(data)} mode={mode} cap={page.badgeCap} />;
+      return <BadgesForm key={`${v.companyId}:${moduleKey}`} view={frame<BadgesData>(data)} mode={mode} cap={page.badgeCap} />;
     case "possession":
-      return <PossessionForm view={frame<PossessionData>(data)} mode={mode} />;
+      return <PossessionForm key={`${v.companyId}:${moduleKey}`} view={frame<PossessionData>(data)} mode={mode} />;
     case "catalogue":
-      return <CatalogueForm view={frame<CatalogueData>(data)} mode={mode} assets={assets} profile={page.profile} />;
+      return <CatalogueForm key={`${v.companyId}:${moduleKey}`} view={frame<CatalogueData>(data)} mode={mode} assets={assets} profile={page.profile} />;
     case "design":
       return (
         <DesignForm
+          key={`${v.companyId}:${moduleKey}`}
           view={frame<DesignData>(data)}
           mode={mode}
           assets={assets}
@@ -53,6 +54,6 @@ export function ModuleForm({ moduleKey, page, mode }: { moduleKey: ModuleKey; pa
         />
       );
     case "machinery":
-      return <MachineryForm view={frame<MachineryData>(data)} mode={mode} />;
+      return <MachineryForm key={`${v.companyId}:${moduleKey}`} view={frame<MachineryData>(data)} mode={mode} />;
   }
 }

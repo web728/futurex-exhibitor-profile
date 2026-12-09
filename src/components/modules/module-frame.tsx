@@ -7,7 +7,10 @@ import { CheckCircle2, Lock } from "lucide-react";
 import { Alert, Button, Field, Textarea } from "@/components/ui";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { adminEditModuleAction, notRequiredAction, saveModuleDraftAction, submitModuleAction } from "@/app/actions/portal";
-import type { FieldError } from "@/lib/schemas";
+import { emptyModuleData, type FieldError } from "@/lib/schemas";
+import type { ModuleKey } from "@/lib/constants";
+import { RECORD_CONFLICT_MESSAGE, requestFailureMessage, snapshotDecision } from "@/lib/record-sync";
+import { publishPortalChange } from "@/components/shell/portal-sync";
 
 export interface FrameView<T> {
   module: string;
@@ -64,10 +67,22 @@ export function ModuleFrame<T extends FieldValues>({
   const [busy, setBusy] = React.useState(false);
   const [reasonOpen, setReasonOpen] = React.useState(false);
   const [reason, setReason] = React.useState("");
+  const [unsaved, setUnsaved] = React.useState(false);
+  const [conflicted, setConflicted] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = React.useRef<Promise<boolean> | null>(null);
   const dirtySinceSave = React.useRef(false);
+  const needsDraft = React.useRef(!view.draftSavedAt);
+  const mutating = React.useRef(false);
+  const conflictRef = React.useRef(false);
+  const resetting = React.useRef(false);
+  const lastObserved = React.useRef("");
+  const applied = React.useRef({ version: view.version, data: JSON.stringify(view.data) });
   const disabled = mode === "exhibitor" && view.locked;
+  const cancelTimer = React.useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
 
   const applyFieldErrors = React.useCallback(
     (errs: FieldError[] | undefined) => {
@@ -77,117 +92,233 @@ export function ModuleFrame<T extends FieldValues>({
     [form],
   );
 
-  const save = React.useCallback(async (): Promise<boolean> => {
-    if (mode !== "exhibitor" || disabled) return true;
-    if (pending.current) await pending.current;
-    if (!dirtySinceSave.current) return true;
+  const markConflict = React.useCallback(() => {
+    conflictRef.current = true;
+    cancelTimer();
+    setConflicted(true);
+    setMessage({ tone: "warn", text: RECORD_CONFLICT_MESSAGE });
+  }, [cancelTimer]);
+
+  const save = React.useCallback(async (force = false, forMutation = false): Promise<boolean> => {
+    if (mode !== "exhibitor" || disabled) return false;
+    // Multiple timer callbacks and Submit may all wait for the same request. Recheck
+    // the lock after every await; only one writer can own the current version.
+    while (pending.current) {
+      if (!await pending.current) return false;
+    }
+    if (conflictRef.current) return false;
+    if (mutating.current && !forMutation) return true;
+    if (!force && !dirtySinceSave.current) return true;
+    const values = structuredClone(form.getValues());
     dirtySinceSave.current = false;
     setSaveState({ kind: "saving" });
-    const p = (async () => {
-      const res = await saveModuleDraftAction(view.module, form.getValues(), versionRef.current);
-      if (res.ok) {
-        versionRef.current = res.data.version;
-        setSaveState({ kind: "saved", at: res.data.savedAt });
-        return true;
+    const request = (async () => {
+      try {
+        const res = await saveModuleDraftAction(view.module, values, versionRef.current);
+        if (res.ok) {
+          versionRef.current = res.data.version;
+          needsDraft.current = false;
+          setUnsaved(dirtySinceSave.current);
+          setSaveState(dirtySinceSave.current ? { kind: "idle" } : { kind: "saved", at: res.data.savedAt });
+          publishPortalChange();
+          return true;
+        }
+        dirtySinceSave.current = true;
+        setUnsaved(true);
+        setSaveState({ kind: "error", message: res.code === "conflict" ? "A newer version exists." : res.error });
+        if (res.code === "conflict") markConflict();
+        else if (res.code === "locked") setMessage({ tone: "bad", text: res.error });
+        if (res.fieldErrors) applyFieldErrors(res.fieldErrors);
+        return false;
+      } catch (error) {
+        dirtySinceSave.current = true;
+        setUnsaved(true);
+        setSaveState({ kind: "error", message: requestFailureMessage(error) });
+        return false;
       }
-      dirtySinceSave.current = true;
-      setSaveState({ kind: "error", message: res.error });
-      if (res.code === "conflict") setMessage({ tone: "warn", text: "This form was changed in another window. Reload the page to continue." });
-      if (res.code === "locked") setMessage({ tone: "bad", text: res.error });
-      if (res.fieldErrors) applyFieldErrors(res.fieldErrors);
-      return false;
     })();
-    pending.current = p;
-    const ok = await p;
-    pending.current = null;
-    return ok;
-  }, [applyFieldErrors, disabled, form, mode, view.module]);
+    const tracked: Promise<boolean> = request.finally(() => {
+      if (pending.current === tracked) pending.current = null;
+    });
+    pending.current = tracked;
+    return tracked;
+  }, [applyFieldErrors, disabled, form, markConflict, mode, view.module]);
 
   React.useEffect(() => {
-    if (mode !== "exhibitor" || disabled) return;
+    lastObserved.current = JSON.stringify(form.getValues());
     const unsubscribe = form.subscribe({
       formState: { values: true },
       callback: () => {
+        if (resetting.current) return;
+        const snapshot = JSON.stringify(form.getValues());
+        if (lastObserved.current === snapshot) return;
+        lastObserved.current = snapshot;
         dirtySinceSave.current = true;
+        setUnsaved(true);
         setSaveState((s) => (s.kind === "saving" ? s : { kind: "idle" }));
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => void save(), 1200);
+        cancelTimer();
+        if (mode === "exhibitor" && !disabled && !mutating.current && !conflictRef.current) {
+          timer.current = setTimeout(() => {
+            timer.current = null;
+            void save();
+          }, 1200);
+        }
       },
     });
-    return () => {
-      unsubscribe();
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [disabled, form, mode, save]);
+    return () => { unsubscribe(); cancelTimer(); };
+  }, [cancelTimer, disabled, form, mode, save]);
+
+  // router.refresh() updates props but does not remount this client component.
+  // Adopt fresh values only when local edits are safe; never downgrade a version.
+  React.useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || conflictRef.current) return;
+      const data = JSON.stringify(view.data);
+      const decision = snapshotDecision({
+        currentVersion: versionRef.current,
+        incomingVersion: view.version,
+        changed: view.version !== applied.current.version || data !== applied.current.data,
+        dirty: dirtySinceSave.current,
+        busy: mutating.current || pending.current !== null,
+      });
+      if (decision === "conflict") { markConflict(); return; }
+      if (decision !== "adopt") return;
+      versionRef.current = view.version;
+      needsDraft.current = !view.draftSavedAt;
+      applied.current = { version: view.version, data };
+      resetting.current = true;
+      try { form.reset(view.data); lastObserved.current = JSON.stringify(form.getValues()); }
+      finally { resetting.current = false; }
+      dirtySinceSave.current = false;
+      setUnsaved(false);
+      setSaveState(view.draftSavedAt ? { kind: "saved", at: view.draftSavedAt } : { kind: "idle" });
+    });
+    return () => { cancelled = true; };
+  }, [view.data, view.version, view.draftSavedAt, form, markConflict, busy, saveState.kind, unsaved]);
 
   React.useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (dirtySinceSave.current && mode === "exhibitor") e.preventDefault();
+      if (dirtySinceSave.current || pending.current || mutating.current) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [mode]);
+  }, []);
+
+  function loadLatest() {
+    if (!window.confirm("Load the latest saved version? Any unsaved entries on this page will be discarded. Copy them first if needed.")) return;
+    cancelTimer();
+    dirtySinceSave.current = false;
+    window.location.reload();
+  }
 
   async function onSubmit() {
+    if (mutating.current || conflictRef.current || disabled) return;
+    mutating.current = true;
     setBusy(true);
     setMessage(null);
-    if (timer.current) clearTimeout(timer.current);
-    const saved = await save();
-    if (!saved) {
+    cancelTimer();
+    try {
+      let saved = await save(needsDraft.current, true);
+      // An upload or another input may have completed while the preceding draft was saving.
+      while (saved && dirtySinceSave.current) saved = await save(false, true);
+      if (!saved) return;
+      const res = await submitModuleAction(view.module, versionRef.current);
+      if (res.ok) {
+        // Submit itself increments the version. The next revision must use this value,
+        // even before Next.js finishes refreshing the server-rendered page.
+        versionRef.current = res.data.version;
+        setMessage({ tone: "ok", text: res.message ?? "Submitted." });
+        form.clearErrors();
+        publishPortalChange();
+        router.refresh();
+      } else {
+        applyFieldErrors(res.fieldErrors);
+        if (res.code === "conflict") markConflict();
+        else setMessage({ tone: "bad", text: res.error, details: res.fieldErrors });
+      }
+    } catch (error) { setMessage({ tone: "bad", text: requestFailureMessage(error) }); }
+    finally {
+      mutating.current = false;
       setBusy(false);
-      return;
-    }
-    const res = await submitModuleAction(view.module, versionRef.current);
-    setBusy(false);
-    if (res.ok) {
-      setMessage({ tone: "ok", text: res.message ?? "Submitted." });
-      form.clearErrors();
-      router.refresh();
-    } else {
-      applyFieldErrors(res.fieldErrors);
-      setMessage({ tone: "bad", text: res.error, details: res.fieldErrors });
     }
   }
 
   async function onNotRequired() {
+    if (mutating.current || conflictRef.current || disabled) return;
     if (!window.confirm(`Mark this form as "${notRequiredLabel}"? Any entries in your draft will be cleared.`)) return;
+    mutating.current = true;
     setBusy(true);
-    if (timer.current) clearTimeout(timer.current);
-    if (pending.current) await pending.current;
-    const res = await notRequiredAction(view.module, versionRef.current);
-    setBusy(false);
-    if (res.ok) {
-      dirtySinceSave.current = false;
-      setMessage({ tone: "ok", text: res.message ?? "Saved." });
-      router.refresh();
-    } else setMessage({ tone: "bad", text: res.error });
+    setMessage(null);
+    cancelTimer();
+    try {
+      while (pending.current) { if (!await pending.current) return; }
+      if (conflictRef.current) return;
+      const res = await notRequiredAction(view.module, versionRef.current);
+      if (res.ok) {
+        versionRef.current = res.data.version;
+        needsDraft.current = true;
+        // Clear the local draft immediately, including furniture's expanded quantity rows.
+        const empty = emptyModuleData(view.module as ModuleKey) as unknown as T;
+        if (view.module === "furniture") {
+          const rows = (form.getValues() as unknown as { lines: { itemId: string; qty: number }[] }).lines;
+          Object.assign(empty, { lines: rows.map(row => ({ ...row, qty: 0 })) });
+        }
+        resetting.current = true;
+        try { form.reset(empty); lastObserved.current = JSON.stringify(form.getValues()); }
+        finally { resetting.current = false; }
+        dirtySinceSave.current = false;
+        setUnsaved(false);
+        setSaveState({ kind: "idle" });
+        setMessage({ tone: "ok", text: res.message ?? "Saved." });
+        // The cleared local draft and fresh version are usable even before refresh completes.
+        publishPortalChange();
+        router.refresh();
+      } else if (res.code === "conflict") markConflict();
+      else setMessage({ tone: "bad", text: res.error, details: res.fieldErrors });
+    } catch (error) { setMessage({ tone: "bad", text: requestFailureMessage(error) }); }
+    finally { mutating.current = false; setBusy(false); }
   }
 
   async function onAdminSave() {
+    if (mutating.current || conflictRef.current) return;
+    mutating.current = true;
     setBusy(true);
-    const res = await adminEditModuleAction(view.companyId, view.module, form.getValues(), view.version, reason);
-    setBusy(false);
-    if (res.ok) {
-      setReasonOpen(false);
-      setReason("");
-      setMessage({ tone: "ok", text: res.message ?? "Saved." });
-      router.refresh();
-    } else {
-      applyFieldErrors(res.fieldErrors);
-      setMessage({ tone: "bad", text: res.error, details: res.fieldErrors });
-      if (res.fieldErrors?.some((f) => f.path === "reason")) return;
-      setReasonOpen(false);
-    }
+    try {
+      const res = await adminEditModuleAction(view.companyId, view.module, form.getValues(), versionRef.current, reason);
+      if (res.ok) {
+        versionRef.current = res.data.version;
+        dirtySinceSave.current = false;
+        setUnsaved(false);
+        setReasonOpen(false);
+        setReason("");
+        setMessage({ tone: "ok", text: res.message ?? "Saved." });
+        publishPortalChange();
+        router.refresh();
+      } else {
+        applyFieldErrors(res.fieldErrors);
+        if (res.code === "conflict") markConflict();
+        else setMessage({ tone: "bad", text: res.error, details: res.fieldErrors });
+        if (!res.fieldErrors?.some((f) => f.path === "reason")) setReasonOpen(false);
+      }
+    } catch (error) { setMessage({ tone: "bad", text: requestFailureMessage(error) }); setReasonOpen(false); }
+    finally { mutating.current = false; setBusy(false); }
   }
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || conflicted || disabled) return;
         if (mode === "exhibitor") void onSubmit();
         else setReasonOpen(true);
       }}
       noValidate
+      aria-busy={busy || saveState.kind === "saving"}
+      data-sync-dirty={unsaved || conflicted}
       className="space-y-6"
     >
       {disabled ? (
@@ -229,12 +360,14 @@ export function ModuleFrame<T extends FieldValues>({
           {footerNote ? <span className="block">{footerNote}</span> : null}
         </p>
         <div className="flex flex-wrap gap-2">
+          {conflicted ? <Button type="button" variant="outline" onClick={loadLatest} disabled={busy}>Load latest version</Button> : null}
+          {mode === "exhibitor" && !conflicted && saveState.kind === "error" ? <Button type="button" variant="outline" onClick={() => { cancelTimer(); setMessage(null); void save(true); }} disabled={disabled || busy || conflicted}>Retry draft save</Button> : null}
           {mode === "exhibitor" && view.allowNotRequired ? (
-            <Button variant="outline" onClick={() => void onNotRequired()} disabled={disabled || busy}>
+            <Button variant="outline" onClick={() => void onNotRequired()} disabled={disabled || busy || conflicted}>
               {notRequiredLabel}
             </Button>
           ) : null}
-          <Button type="submit" variant={mode === "admin" ? "dark" : "primary"} disabled={disabled || busy}>
+          <Button type="submit" variant={mode === "admin" ? "dark" : "primary"} disabled={disabled || busy || conflicted}>
             {busy ? "Saving…" : mode === "admin" ? "Save as Admin Edit" : view.revision > 0 ? `Submit Revision ${view.revision + 1}` : submitLabel}
           </Button>
         </div>
@@ -249,7 +382,7 @@ export function ModuleFrame<T extends FieldValues>({
             <Button variant="outline" onClick={() => setReasonOpen(false)}>
               Cancel
             </Button>
-            <Button variant="dark" onClick={() => void onAdminSave()} disabled={busy || !reason.trim()}>
+            <Button variant="dark" onClick={() => void onAdminSave()} disabled={busy || conflicted || !reason.trim()}>
               Save Revision
             </Button>
           </div>

@@ -77,6 +77,12 @@ export function FurnitureForm({ view, mode, catalogue, gstBps, currency = "INR" 
   );
 }
 
+function FurnitureImage({ source }: { source: string }) {
+  const [failed, setFailed] = React.useState(false);
+  const src = failed ? "/furniture/generic.svg" : source;
+  return <Image src={src} alt="" fill sizes="80px" className="object-contain p-1" unoptimized onError={() => setFailed(true)} />;
+}
+
 function FurnitureFields({ form, items, gstBps, currency }: { form: UseFormReturn<FurnitureData>; items: CatalogueEntry[]; gstBps: number; currency: Currency }) {
   const lines = useWatch({ control: form.control, name: "lines" }) ?? [];
   const totals = computeFurnitureTotals(
@@ -95,7 +101,7 @@ function FurnitureFields({ form, items, gstBps, currency }: { form: UseFormRetur
         {items.map((it, i) => (
           <li key={it.id} className="flex gap-3 border border-line p-3">
             <div className="relative h-20 w-20 shrink-0 bg-mist">
-              <Image src={it.image} alt="" fill sizes="80px" className="object-contain p-1" unoptimized />
+              <FurnitureImage key={it.image} source={it.image} />
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-semibold leading-tight">{it.name}</p>

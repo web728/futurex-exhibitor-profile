@@ -119,6 +119,7 @@ export async function upsertStallInternal(
   const stallKey = `${input.hall}|${input.stallNumber}`;
   const existing = await Stall.findOne({ eventId, companyId }).lean<StallDoc>();
   if (!existing) {
+    if (expectedVersion !== undefined && expectedVersion !== 0) throw conflict();
     const doc = await Stall.create({ eventId, companyId, ...input, stallKey, confirmed: byAdmin, updatedBy: oid(actor.userId), version: 1 });
     return { stall: doc.toObject() as StallDoc, changed: [] as string[] };
   }

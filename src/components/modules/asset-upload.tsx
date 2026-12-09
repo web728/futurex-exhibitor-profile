@@ -11,12 +11,6 @@ export interface AssetInfo {
   mime: string;
 }
 
-function fmtSize(n: number) {
-  if (!Number.isFinite(n) || n < 0) return "Unknown size";
-  if (n < 1024) return `${n} B`;
-  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : `${Math.round(n / 1024)} KB`;
-}
-
 /** Upload through the existing authorized private-storage endpoint. */
 export function uploadFile(kind: string, file: File, companyId: string | null, onProgress: (pct: number) => void): Promise<AssetInfo> {
   return new Promise((resolve, reject) => {

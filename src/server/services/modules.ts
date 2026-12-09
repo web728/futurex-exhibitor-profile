@@ -236,7 +236,10 @@ export async function saveDraft<K extends ModuleKey>(actor: Actor, module: K, ra
   if (!parsed.ok) throw invalid(parsed.errors);
   const data = await sanitizeDraftForSave(module, parsed.data, ctx);
   const now = new Date();
-  if (expectedVersion === 0) {
+  // A version-zero placeholder may already exist (e.g. after an unlock or review setup).
+  // Only create when absent; otherwise use the same compare-and-swap as later saves.
+  const current = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }, { status: 1, version: 1 }).lean();
+  if (!current && expectedVersion === 0) {
     try {
       const doc = await ModuleSubmission.create({
         eventId: ctx.eventId,
@@ -254,7 +257,6 @@ export async function saveDraft<K extends ModuleKey>(actor: Actor, module: K, ra
       throw e;
     }
   }
-  const current = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }, { status: 1, version: 1 }).lean();
   if (!current) throw conflict();
   const res = await ModuleSubmission.updateOne(
     { _id: current._id, version: expectedVersion },

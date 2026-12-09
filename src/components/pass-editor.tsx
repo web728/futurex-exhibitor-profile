@@ -8,6 +8,8 @@ import {
 } from "react";
 
 import { useRouter } from "next/navigation";
+import { RECORD_CONFLICT_MESSAGE, REQUEST_UNCERTAIN_MESSAGE, snapshotDecision } from "@/lib/record-sync";
+import { publishPortalChange } from "@/components/shell/portal-sync";
 
 import {
   useFieldArray,
@@ -281,6 +283,8 @@ export function PassEditor({
   });
 
   const docRef = useRef(docVersion);
+  const applied = useRef({ version: docVersion, data: JSON.stringify(initial) });
+  const resetting = useRef(false);
 
   const timer = useRef<
     ReturnType<typeof setTimeout> | null
@@ -337,7 +341,7 @@ export function PassEditor({
   // ============================================
 
   const save = useCallback(
-    async (force = false): Promise<boolean> => {
+    async (force = false, forSubmit = false): Promise<boolean> => {
       // Wait for any existing save request.
       while (inFlight.current) {
         const ok = await inFlight.current;
@@ -345,6 +349,7 @@ export function PassEditor({
         if (!ok) return false;
       }
 
+      if (submitting.current && !forSubmit) return true;
       if (
         !mounted.current ||
         readOnly ||
@@ -390,7 +395,7 @@ export function PassEditor({
             setSaveError({
               tone: isConflict ? "warn" : "bad",
               text: isConflict
-                ? "This pass was changed in another window. Copy any unsaved changes before reloading the page."
+                ? RECORD_CONFLICT_MESSAGE
                 : result.error,
             });
 
@@ -400,6 +405,7 @@ export function PassEditor({
           // Always use the latest server document version.
           docRef.current = result.data.docVersion;
           savedRevision.current = currentRevision;
+          publishPortalChange();
 
           setSaved(savedTime());
           setSaveError(null);
@@ -416,7 +422,7 @@ export function PassEditor({
 
           setSaveError({
             tone: "bad",
-            text: "Unable to save the draft. Check your connection and try saving again.",
+            text: REQUEST_UNCERTAIN_MESSAGE,
           });
 
           return false;
@@ -455,6 +461,7 @@ export function PassEditor({
 
       callback: () => {
         if (
+          resetting.current ||
           submitting.current ||
           completed.current
         ) {
@@ -489,6 +496,54 @@ export function PassEditor({
     save,
     cancelTimer,
   ]);
+
+  // RSC refresh may deliver an approval or a newly saved draft without remounting this editor.
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || conflict.current) return;
+      const data = JSON.stringify(initial);
+      const decision = snapshotDecision({ currentVersion: docRef.current, incomingVersion: docVersion,
+        changed: docVersion !== applied.current.version || data !== applied.current.data,
+        dirty: revision.current > 0 && savedRevision.current !== revision.current,
+        busy: submitting.current || inFlight.current !== null });
+      if (decision === "conflict") {
+        conflict.current = true; setHasConflict(true); cancelTimer();
+        setSaveError({ tone: "warn", text: RECORD_CONFLICT_MESSAGE });
+        return;
+      }
+      if (decision !== "adopt") return;
+      docRef.current = docVersion;
+      applied.current = { version: docVersion, data };
+      resetting.current = true;
+      try { form.reset({ ...initial, items: initial.items.length ? initial.items : readOnly ? [] : [{ ...EMPTY }] }); }
+      finally { resetting.current = false; }
+      revision.current = 0;
+      savedRevision.current = 0;
+      completed.current = false;
+      setSubmitted(false);
+      setStatus("idle");
+      setSaveError(null);
+    });
+    return () => { cancelled = true; };
+  }, [docVersion, initial, form, readOnly, busy, status, cancelTimer]);
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (inFlight.current || submitting.current || (revision.current > 0 && revision.current !== savedRevision.current)) {
+        event.preventDefault(); event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  function loadLatest() {
+    if (!window.confirm("Load the latest pass? Copy any unsaved entries first. Local unsaved entries will be discarded.")) return;
+    cancelTimer();
+    savedRevision.current = revision.current;
+    window.location.reload();
+  }
 
   // ============================================
   // MANUAL DRAFT SAVE
@@ -530,7 +585,8 @@ export function PassEditor({
 
     try {
       // Wait for pending autosave and persist latest values.
-      const didSave = await save();
+      let didSave = await save(false, true);
+      while (didSave && savedRevision.current !== revision.current) didSave = await save(false, true);
 
       if (!didSave) return;
 
@@ -540,7 +596,10 @@ export function PassEditor({
       );
 
       if (result.ok) {
+        docRef.current = result.data.docVersion;
+        savedRevision.current = revision.current;
         completed.current = true;
+        publishPortalChange();
 
         setSubmitted(true);
 
@@ -551,6 +610,7 @@ export function PassEditor({
 
         router.refresh();
       } else {
+        if (result.code === "conflict") { conflict.current = true; setHasConflict(true); }
         clearErrors();
 
         for (const field of result.fieldErrors ?? []) {
@@ -561,7 +621,7 @@ export function PassEditor({
 
         setMsg({
           tone: "bad",
-          text: result.error,
+          text: result.code === "conflict" ? RECORD_CONFLICT_MESSAGE : result.error,
           list: result.fieldErrors?.map(
             (field) => field.message,
           ),
@@ -570,7 +630,7 @@ export function PassEditor({
     } catch {
       setMsg({
         tone: "bad",
-        text: "The request could not be completed. Check your connection and current pass status before trying again.",
+        text: REQUEST_UNCERTAIN_MESSAGE,
       });
     } finally {
       submitting.current = false;
@@ -581,7 +641,8 @@ export function PassEditor({
   return (
     <form
       noValidate
-      aria-busy={busy}
+      aria-busy={busy || status === "saving"}
+      data-sync-dirty={hasConflict || status === "dirty" || status === "error"}
       className="min-w-0 space-y-5 sm:space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
@@ -948,6 +1009,8 @@ export function PassEditor({
           title={saveError.text}
         />
       ) : null}
+
+      {hasConflict ? <Button type="button" variant="outline" onClick={loadLatest} disabled={busy}>Load latest version</Button> : null}
 
       {/* Submission response */}
       {msg ? (

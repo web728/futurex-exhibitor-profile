@@ -1,5 +1,7 @@
 import "server-only";
 import { plain } from "@/server/action";
+import { Asset } from "@/server/models";
+import { oid } from "@/server/actor";
 import { getModuleView, listRevisions } from "@/server/services/modules";
 import { getConfig } from "@/server/services/event";
 import { getBundleForActor } from "@/server/services/profile";
@@ -25,13 +27,16 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
   const extra: Record<string, unknown> = {};
   if (module === "furniture") {
     const items = await listCatalogue(actor.eventId);
+    const imageIds = items.flatMap(i => i.imageAssetId ? [i.imageAssetId] : []);
+    const images = imageIds.length ? await Asset.find({ _id: { $in: imageIds }, eventId: oid(actor.eventId), kind: "catalogue_image", deletedAt: null, scanStatus: { $ne: "infected" } }, { _id: 1 }).lean() : [];
+    const validImages = new Set(images.map(image => image._id.toString()));
     extra.catalogue = items.map<CatalogueEntry>((i) => ({
       id: i._id.toString(),
       name: i.name,
       description: i.description,
       unitPricePaise: selectedRate(i.unitPricePaise, i.unitPriceCents, currency),
       enabled: i.enabled,
-      image: i.imageAssetId ? `/api/assets/${i.imageAssetId.toString()}?inline=1` : i.defaultImage || "/furniture/generic.svg",
+      image: i.imageAssetId && validImages.has(i.imageAssetId.toString()) ? `/api/assets/${i.imageAssetId.toString()}?inline=1` : i.defaultImage || "/furniture/generic.svg",
       imageCredit: i.imageCredit,
     }));
   }

@@ -11,12 +11,18 @@ import { profileSchema, type ProfileInput } from "@/lib/schemas";
 import { SOCIAL_PLATFORMS, normalizeSocialLink } from "@/lib/social-links";
 import { SCHEMES, SCHEME_LABELS } from "@/lib/constants";
 import { getPath } from "@/components/modules/module-frame";
+import { RECORD_CONFLICT_MESSAGE, REQUEST_UNCERTAIN_MESSAGE, snapshotDecision } from "@/lib/record-sync";
+import { publishPortalChange } from "@/components/shell/portal-sync";
 
 type Msg = { tone: "ok" | "bad"; text: string } | null;
 
 const gridClass = "grid min-w-0 gap-3.5 sm:grid-cols-2 xl:grid-cols-4";
 const sectionClass = "min-w-0 space-y-4 border-t border-line pt-4";
 const actionClass = "h-auto min-h-10 w-full whitespace-normal px-4 py-2 text-sm leading-snug sm:w-auto";
+
+function loadLatestVersion() {
+  if (window.confirm("Load the latest saved record? Copy any unsaved changes first.")) window.location.reload();
+}
 
 function SaveIcon({ busy }: { busy: boolean }) {
   return busy ? <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" /> : <Save className="size-4 shrink-0" aria-hidden="true" />;
@@ -30,24 +36,43 @@ export function ProfileForm({ initial, version, companyId }: { initial: ProfileI
   const err = (p: string) => (getPath(form.formState.errors, p) as { message?: string } | undefined)?.message;
 
   const saving = React.useRef(false);
+  const versionRef = React.useRef(version);
+  const applied = React.useRef(version);
+  const [conflicted, setConflicted] = React.useState(false);
+  const dirty = form.formState.isDirty;
+  const submitting = form.formState.isSubmitting;
+  React.useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || conflicted) return;
+      const decision = snapshotDecision({ currentVersion: versionRef.current, incomingVersion: version, changed: version !== applied.current, dirty, busy: saving.current || submitting });
+      if (decision === "conflict") { setConflicted(true); setMsg({ tone: "bad", text: RECORD_CONFLICT_MESSAGE }); }
+      if (decision === "adopt") { versionRef.current = version; applied.current = version; form.reset(initial); }
+    });
+    return () => { cancelled = true; };
+  }, [version, initial, dirty, submitting, conflicted, form]);
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving.current) return;
+    if (saving.current || conflicted) return;
     saving.current = true;
     setMsg(null);
     try {
       await form.handleSubmit(async (values) => {
-        const res = await updateProfileAction({ ...values, companyId, expectedVersion: version });
+        const res = await updateProfileAction({ ...values, companyId, expectedVersion: versionRef.current });
         if (res.ok) {
+          versionRef.current = res.data.version;
+          form.reset(values);
           setMsg({ tone: "ok", text: res.message ?? "Saved." });
+          publishPortalChange();
           router.refresh();
         } else {
           for (const f of res.fieldErrors ?? []) form.setError(f.path as never, { message: f.message });
-          setMsg({ tone: "bad", text: res.error });
+          if (res.code === "conflict") setConflicted(true);
+          setMsg({ tone: "bad", text: res.code === "conflict" ? RECORD_CONFLICT_MESSAGE : res.error });
         }
       })(event);
     } catch {
-      setMsg({ tone: "bad", text: "Unable to save profile. Check your connection and try again." });
+      setMsg({ tone: "bad", text: REQUEST_UNCERTAIN_MESSAGE });
     } finally {
       saving.current = false;
     }
@@ -74,7 +99,7 @@ export function ProfileForm({ initial, version, companyId }: { initial: ProfileI
   );
 
   return (
-    <form onSubmit={onSubmit} className="min-w-0 space-y-4" aria-busy={form.formState.isSubmitting} noValidate>
+    <form onSubmit={onSubmit} className="min-w-0 space-y-4" aria-busy={form.formState.isSubmitting} data-sync-dirty={dirty || conflicted} noValidate>
       <fieldset disabled={form.formState.isSubmitting} className="min-w-0 space-y-5">
       <section className="min-w-0 space-y-3">
       <h3 className="flex items-center gap-2 text-sm font-semibold"><Building2 className="size-4 text-steel" aria-hidden="true" /> Company Details</h3>
@@ -153,7 +178,8 @@ export function ProfileForm({ initial, version, companyId }: { initial: ProfileI
       </fieldset>
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
-        <Button type="submit" className={actionClass} disabled={form.formState.isSubmitting} aria-busy={form.formState.isSubmitting}>
+        {conflicted ? <Button type="button" variant="outline" onClick={loadLatestVersion}>Load latest version</Button> : null}
+        <Button type="submit" className={actionClass} disabled={form.formState.isSubmitting || conflicted} aria-busy={form.formState.isSubmitting}>
           <SaveIcon busy={form.formState.isSubmitting} />
           {form.formState.isSubmitting ? "Saving…" : "Save Profile"}
         </Button>
@@ -178,11 +204,28 @@ export function StallForm({
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
   const saving = React.useRef(false);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  const versionRef = React.useRef(version ?? 0);
+  const applied = React.useRef(version ?? 0);
+  const dirtyRef = React.useRef(false);
+  const [dirty, setDirty] = React.useState(false);
+  const [conflicted, setConflicted] = React.useState(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || conflicted) return;
+      const incoming = version ?? 0;
+      const decision = snapshotDecision({ currentVersion: versionRef.current, incomingVersion: incoming, changed: incoming !== applied.current, dirty: dirtyRef.current, busy: saving.current });
+      if (decision === "conflict") { setConflicted(true); setMsg({ tone: "bad", text: RECORD_CONFLICT_MESSAGE }); }
+      if (decision === "adopt") { versionRef.current = incoming; applied.current = incoming; formRef.current?.reset(); }
+    });
+    return () => { cancelled = true; };
+  }, [version, initial, busy, conflicted]);
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (readOnly || saving.current) return;
+    if (readOnly || saving.current || conflicted) return;
     const fd = new FormData(e.currentTarget);
-    if (version && !window.confirm("Forms that depend on the stall will be flagged for review. Continue?")) return;
+    if (versionRef.current && !window.confirm("Forms that depend on the stall will be flagged for review. Continue?")) return;
     saving.current = true;
     setBusy(true);
     setMsg(null);
@@ -195,17 +238,22 @@ export function StallForm({
         areaSqm: String(fd.get("areaSqm") ?? ""),
         scheme: String(fd.get("scheme") ?? "") as never,
         companyId,
-        expectedVersion: version,
+        expectedVersion: versionRef.current,
       });
       if (res.ok) {
+        versionRef.current = res.data.version;
+        dirtyRef.current = false;
+        setDirty(false);
         setMsg({ tone: "ok", text: res.message ?? "Saved." });
+        publishPortalChange();
         router.refresh();
       } else {
         setErrors(Object.fromEntries((res.fieldErrors ?? []).map((f) => [f.path, f.message])));
-        setMsg({ tone: "bad", text: res.error });
+        if (res.code === "conflict") setConflicted(true);
+        setMsg({ tone: "bad", text: res.code === "conflict" ? RECORD_CONFLICT_MESSAGE : res.error });
       }
     } catch {
-      setMsg({ tone: "bad", text: "Unable to save stall details. Check your connection and try again." });
+      setMsg({ tone: "bad", text: REQUEST_UNCERTAIN_MESSAGE });
     } finally {
       saving.current = false;
       setBusy(false);
@@ -213,7 +261,7 @@ export function StallForm({
   }
   const roCls = readOnly ? "border-transparent bg-mist font-semibold text-ink disabled:bg-mist disabled:text-ink" : "";
   return (
-    <form onSubmit={onSubmit} className="min-w-0 space-y-4" aria-busy={busy} noValidate>
+    <form ref={formRef} onChange={() => { dirtyRef.current = true; setDirty(true); }} onSubmit={onSubmit} className="min-w-0 space-y-4" aria-busy={busy} data-sync-dirty={dirty || conflicted} noValidate>
       <fieldset disabled={readOnly || busy} className={gridClass}>
         <Field label="Stall Number" htmlFor="stallNumber" required={!readOnly} error={errors.stallNumber}>
           <Input id="stallNumber" name="stallNumber" defaultValue={initial.stallNumber} className={`uppercase ${roCls}`} />
@@ -237,9 +285,10 @@ export function StallForm({
        
       </fieldset>
       {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+      {conflicted ? <Button type="button" variant="outline" onClick={loadLatestVersion}>Load latest version</Button> : null}
       {!readOnly ? (
         <div className="flex justify-end border-t border-line pt-3">
-          <Button type="submit" disabled={busy} aria-busy={busy} className={actionClass}>
+          <Button type="submit" disabled={busy || conflicted} aria-busy={busy} className={actionClass}>
             <SaveIcon busy={busy} />
             {busy ? "Saving…" : "Save Stall Details"}
           </Button>
@@ -262,6 +311,7 @@ function useToggle() {
     try {
       const res = await fn();
       setMsg(res.ok ? { tone: "ok", text: res.message ?? "Saved." } : { tone: "bad", text: res.error ?? "Unable to save preference." });
+      if (res.ok) publishPortalChange();
       router.refresh();
     } catch {
       setMsg({ tone: "bad", text: "Unable to update preference. Check your connection and try again." });

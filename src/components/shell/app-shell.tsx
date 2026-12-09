@@ -52,6 +52,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { usePortalSync } from "./portal-sync";
 
 // ==============================================
 // APPLICATION BRANDING
@@ -953,6 +954,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const pathname = usePathname();
+  usePortalSync(pathname);
 
   const activeItem = getActiveItem(
     nav,

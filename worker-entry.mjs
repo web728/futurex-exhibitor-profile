@@ -2,7 +2,7 @@
 import handler from "./.open-next/worker.js";
 import { createDbScope, runInDbScope, closeDbScope } from "./src/server/db-scope.ts";
 
-export default {
+const worker = {
   async fetch(request, env, ctx) {
     const scope = createDbScope();
     const pending = new Set();
@@ -42,3 +42,5 @@ export default {
     });
   },
 };
+
+export default worker;

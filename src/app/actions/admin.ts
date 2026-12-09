@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { run } from "@/server/action";
 import type { FormState } from "@/components/form-bits";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/constants";
@@ -109,8 +110,11 @@ export async function cancelCompanyAction(companyId: string, cancelled: boolean,
   return act((a) => setCompanyCancelled(a, companyId, cancelled, s(fd, "reason")), cancelled ? "Participation cancelled. The exhibitor can no longer sign in." : "Participation reinstated.", ["/admin"]);
 }
 export async function deleteCompanyAction(companyId: string, _p: FormState, fd: FormData) {
-  const r = await act((a) => deleteCompanyData(a, companyId, s(fd, "confirmation")), "Company and all its data were deleted.", ["/admin"]);
-  return r;
+  const r = await act((a) => deleteCompanyData(a, companyId, s(fd, "confirmation")), "Company and all its data were deleted.");
+  if (!r.ok) return r;
+  revalidatePath("/admin/exhibitors");
+  revalidatePath("/admin", "page");
+  redirect("/admin/exhibitors?deleted=1");
 }
 export async function createAdminAction(_p: FormState, fd: FormData) {
   const role = s(fd, "role") === "super_admin" ? "super_admin" : "admin";
@@ -227,7 +231,7 @@ export async function updateShellBandsAction(version: number, _p: FormState, fd:
     dustbin: Number(s(fd, `b${i}_dustbin`)),
     socket: Number(s(fd, `b${i}_socket`)),
     provisional: fd.get(`b${i}_provisional`) === "on",
-  })).filter((b, i) => s(fd, `b${i}_min`) !== "" && fd.get(`b${i}_delete`) !== "on");
+  })).filter((_b, i) => s(fd, `b${i}_min`) !== "" && fd.get(`b${i}_delete`) !== "on");
   return act((a) => updateShellBands(a, version, bands), "Shell allocations saved.", ["/"]);
 }
 export async function updateTermsAction(version: number, key: "design" | "general", _p: FormState, fd: FormData) {

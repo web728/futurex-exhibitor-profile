@@ -39,7 +39,7 @@ async function recipientsFor(eventId: Types.ObjectId, audience: "all" | "selecte
 }
 
 async function fanOut(
-  actor: Actor,
+  _actor: Actor,
   ann: AnnouncementDoc,
   companies: CompanyDoc[],
   userByCompany: Map<string, UserDoc[]>,

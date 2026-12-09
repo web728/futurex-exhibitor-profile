@@ -21,8 +21,8 @@ describe("personalized invitation", () => {
       expect(box.width / box.height).toBeCloseTo(w / h);
       expect(box.width).toBeLessThanOrEqual(LOGO_BOX.width);
       expect(box.height).toBeLessThanOrEqual(LOGO_BOX.height);
-      expect(box.x + box.width / 2).toBeCloseTo(540);
-      expect(box.y + box.height / 2).toBeCloseTo(162);
+      expect(box.x + box.width / 2).toBeCloseTo(LOGO_BOX.x + LOGO_BOX.width / 2);
+      expect(box.y + box.height / 2).toBeCloseTo(LOGO_BOX.y + LOGO_BOX.height / 2);
     }
     expect(() => containLogo(0, 200)).toThrow();
   });

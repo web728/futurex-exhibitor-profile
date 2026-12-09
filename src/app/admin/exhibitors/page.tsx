@@ -15,6 +15,7 @@ import { requireAdminPage } from "@/server/session";
 import { listExhibitors } from "@/server/services/dashboard";
 
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -129,6 +130,8 @@ export default async function ExhibitorsPage({
 
     for (const [key, value] of Object.entries({
       ...sp,
+      deleted: undefined,
+      missing: undefined,
       ...patch,
     })) {
       if (
@@ -172,6 +175,8 @@ export default async function ExhibitorsPage({
       />
 
       <div className="space-y-5 sm:space-y-6">
+        {sp.deleted === "1" ? <Alert tone="ok" title="Exhibitor deleted successfully.">The exhibitor record has been removed.</Alert> : null}
+        {sp.missing === "1" ? <Alert tone="warn" title="Exhibitor no longer available.">This record may have been deleted. Select an existing exhibitor below.</Alert> : null}
         {/* =======================================
             SEARCH AND FILTERS
             ======================================= */}

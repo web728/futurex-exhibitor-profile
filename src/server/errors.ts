@@ -15,7 +15,7 @@ export class AppError extends Error {
 export const forbidden = (msg = "You do not have permission to do this.") => new AppError(msg, "forbidden", 403);
 export const unauthenticated = (msg = "Please sign in.") => new AppError(msg, "unauthenticated", 401);
 export const notFound = (msg = "Not found.") => new AppError(msg, "not_found", 404);
-export const conflict = (msg = "This record was changed by someone else. Reload and try again.") => new AppError(msg, "conflict", 409);
+export const conflict = (msg = "A newer version of this record exists. Your request was not applied. Review the latest saved version before trying again.") => new AppError(msg, "conflict", 409);
 export const locked = (msg = "This form is locked because the deadline has passed. Contact the organizer to request an unlock.") =>
   new AppError(msg, "locked", 423);
 export const rateLimited = (msg = "Too many attempts. Please wait and try again.") => new AppError(msg, "rate_limited", 429);

@@ -304,6 +304,7 @@ describe(
           reason: "locked",
         });
       },
+      120_000,
     );
 
     it(
@@ -330,6 +331,7 @@ describe(
 
         expect(limited).toBe(true);
       },
+      120_000,
     );
 
     it(

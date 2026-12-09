@@ -26,10 +26,11 @@ export function InvitationEditor({ companyName, initialHall, initialStall, saved
   const [previewSrc, setPreviewSrc] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const uploadVersion = useRef(0);
+  const uploadVersion = useRef({ generation: 0 });
   const busy = useRef(false);
   const [hall, setHall] = useState(initialHall);
   const [stall, setStall] = useState(initialStall);
+  const previousOfficial = useRef({ hall: initialHall, stall: initialStall });
   const [template, setTemplate] = useState<HTMLImageElement | null>(null);
   const [savedLogo, setSavedLogo] = useState<HTMLImageElement | null>(null);
   const [customLogo, setCustomLogo] = useState<HTMLImageElement | null>(null);
@@ -46,6 +47,7 @@ export function InvitationEditor({ companyName, initialHall, initialStall, saved
 
   useEffect(() => {
     let cancelled = false;
+    const uploadGeneration = uploadVersion.current;
     Promise.all([loadImage(INVITATION_TEMPLATE), document.fonts.load('700 40px Montserrat', 'HALL STALL NO. ABC0123456789 /-&+'), document.fonts.ready])
       .then(([image, fonts]) => {
         if (cancelled) return;
@@ -55,15 +57,28 @@ export function InvitationEditor({ companyName, initialHall, initialStall, saved
         setFontReady(true);
       })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not load invitation."); });
-    return () => { cancelled = true; uploadVersion.current++; };
+    return () => { cancelled = true; uploadGeneration.generation++; };
   }, []);
 
   useEffect(() => {
-    if (!savedLogoUrl) return;
+    const previous = previousOfficial.current;
+    previousOfficial.current = { hall: initialHall, stall: initialStall };
+    if (previous.hall !== initialHall) setHall(current => current === previous.hall ? initialHall : current);
+    if (previous.stall !== initialStall) setStall(current => current === previous.stall ? initialStall : current);
+  }, [initialHall, initialStall]);
+
+  useEffect(() => {
     let cancelled = false;
-    loadImage(savedLogoUrl).then((image) => { if (!cancelled) setSavedLogo(image); })
-      .catch(() => { if (!cancelled) setWarning("Saved logo could not be loaded. Upload your logo to continue."); })
-      .finally(() => { if (!cancelled) setLoadingLogo(false); });
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSavedLogo(null);
+      setLoadingLogo(!!savedLogoUrl);
+      setWarning("");
+      if (!savedLogoUrl) return;
+      loadImage(savedLogoUrl).then((image) => { if (!cancelled) setSavedLogo(image); })
+        .catch(() => { if (!cancelled) setWarning("Saved logo could not be loaded. Upload your logo to continue."); })
+        .finally(() => { if (!cancelled) setLoadingLogo(false); });
+    });
     return () => { cancelled = true; };
   }, [savedLogoUrl]);
 
@@ -76,7 +91,7 @@ export function InvitationEditor({ companyName, initialHall, initialStall, saved
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    const version = ++uploadVersion.current;
+    const version = ++uploadVersion.current.generation;
     setError("");
     setReadingLogo(false);
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024 || !file.size) {
@@ -88,20 +103,20 @@ export function InvitationEditor({ companyName, initialHall, initialStall, saved
     try {
       const image = await loadImage(url);
       if (image.naturalWidth * image.naturalHeight > 25_000_000) throw new Error("Logo resolution is too large. Choose an image under 25 megapixels.");
-      if (version !== uploadVersion.current) return;
+      if (version !== uploadVersion.current.generation) return;
       setCustomLogo(image);
       setLogoName(file.name);
       setWarning("");
     } catch (err) {
-      if (version === uploadVersion.current) setError(err instanceof Error ? err.message : "Unable to open logo.");
+      if (version === uploadVersion.current.generation) setError(err instanceof Error ? err.message : "Unable to open logo.");
     } finally {
       URL.revokeObjectURL(url);
-      if (version === uploadVersion.current) setReadingLogo(false);
+      if (version === uploadVersion.current.generation) setReadingLogo(false);
     }
   }
 
   function reset() {
-    uploadVersion.current++;
+    uploadVersion.current.generation++;
     setReadingLogo(false);
     setCustomLogo(null);
     setLogoName("");

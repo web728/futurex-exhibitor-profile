@@ -67,7 +67,7 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
         </Alert>
       ) : null}
       {exitClearancePending ? <Alert tone="info" className="mb-6" title="Dues clearance pending">You can save and submit your exit pass now. Final approval requires organizer clearance.</Alert> : null}
-      <PassEditor passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={entryItems} />
+      <PassEditor key={pass._id.toString()} passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={entryItems} />
     </>
   );
 }

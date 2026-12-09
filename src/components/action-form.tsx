@@ -14,6 +14,7 @@ import {
 } from "@/components/form-bits";
 
 import { cn } from "@/lib/utils";
+import { publishPortalChange } from "@/components/shell/portal-sync";
 
 interface ActionFormProps {
   action: (
@@ -41,8 +42,10 @@ export function ActionForm({
 
   // Reset fields only after a successful response.
   useEffect(() => {
-    if (state?.ok && resetOnSuccess) {
-      formRef.current?.reset();
+    if (state?.ok) {
+      if (formRef.current) delete formRef.current.dataset.syncDirty;
+      if (resetOnSuccess) formRef.current?.reset();
+      publishPortalChange();
     }
   }, [state, resetOnSuccess]);
 
@@ -51,6 +54,7 @@ export function ActionForm({
       ref={formRef}
       action={formAction}
       aria-busy={pending}
+      onChange={(event) => { event.currentTarget.dataset.syncDirty = "true"; }}
       className={cn(
         "min-w-0 space-y-3.5",
         className,

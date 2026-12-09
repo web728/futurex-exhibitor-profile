@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Types } from "mongoose";
 import { requireAdminPage } from "@/server/session";
 import { getCompanyBundle } from "@/server/services/profile";
@@ -77,6 +77,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
   try {
     bundle = await getCompanyBundle(oid(actor.eventId), oid(companyId));
   } catch (e) {
+    if (e instanceof AppError && e.code === "not_found") redirect("/admin/exhibitors?missing=1");
     if (e instanceof AppError) notFound();
     throw e;
   }

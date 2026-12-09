@@ -13,8 +13,8 @@ export function invitationFilename(company: string): string {
 export function containLogo(width: number, height: number) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw new Error("Invalid logo dimensions.");
   const scale = Math.min(LOGO_BOX.width / width, LOGO_BOX.height / height);
-  const w = width * scale;
-  const h = height * scale;
+  const w = Math.min(LOGO_BOX.width, width * scale);
+  const h = Math.min(LOGO_BOX.height, height * scale);
   return { x: LOGO_BOX.x + (LOGO_BOX.width - w) / 2, y: LOGO_BOX.y + (LOGO_BOX.height - h) / 2, width: w, height: h };
 }
 

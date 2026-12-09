@@ -341,3 +341,32 @@ describe("catalogue", () => {
     expect((await getModuleView(e, "catalogue")).status).toBe("submitted");
   });
 });
+
+describe("record version regressions", () => {
+  it("saves an existing version-zero placeholder and rejects truly stale writes", async () => {
+    const exhibitor = await makeExhibitor(admin);
+    if (!exhibitor.companyId) {
+      throw new Error("Test exhibitor must have an assigned company.");
+    }
+
+    await ModuleSubmission.create({ eventId: exhibitor.eventId, companyId: exhibitor.companyId, module: "badges", status: "not_started", version: 0 });
+    const a = await saveDraft(exhibitor, "badges", { persons: [{ name: "First", designation: "Manager" }] }, 0);
+    expect(a.version).toBe(1);
+    const b = await submitModule(exhibitor, "badges", a.version);
+    expect(b.version).toBe(2);
+    const c = await saveDraft(exhibitor, "badges", { persons: [{ name: "Second", designation: "Manager" }] }, b.version);
+    const d = await submitModule(exhibitor, "badges", c.version);
+    expect(d.version).toBe(4);
+    await expect(saveDraft(exhibitor, "badges", { persons: [] }, a.version)).rejects.toMatchObject({ code: "conflict" });
+    expect((await getModuleView(exhibitor, "badges")).data.persons[0].name).toBe("Second");
+  });
+  it("allows a new draft and submit after Not Required without a stale version", async () => {
+    const exhibitor = await makeExhibitor(admin);
+    const skipped = await markNotRequired(exhibitor, "furniture", 0);
+    const id = await itemId("Black Leather Chair");
+    const draft = await saveDraft(exhibitor, "furniture", { lines: [{ itemId: id, qty: 1 }] }, skipped.version);
+    const result = await submitModule(exhibitor, "furniture", draft.version);
+    expect(result.version).toBe(draft.version + 1);
+    expect((await getModuleView(exhibitor, "furniture")).status).toBe("submitted");
+  });
+});
