@@ -30,7 +30,9 @@
     "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "cf:upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
     "cf:typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
-    "cf:tail": "wrangler tail"
+    "cf:tail": "wrangler tail",
+    "predev": "node scripts/prepare-engagement-assets.mjs",
+    "prebuild": "node scripts/prepare-engagement-assets.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1178.0",
@@ -46,6 +48,7 @@
     "clsx": "2.1.1",
     "exceljs": "4.4.0",
     "hash-wasm": "^4.13.0",
+    "jsqr": "1.4.0",
     "jszip": "3.10.2",
     "lucide-react": "1.80.0",
     "mongoose": "^9.13.1",

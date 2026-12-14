@@ -1,0 +1,11 @@
+import { createRequire } from "node:module";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+const require = createRequire(import.meta.url);
+const distribution = require.resolve("jsqr");
+const root = dirname(dirname(distribution));
+const output = new URL("../public/event-tools/vendor/", import.meta.url);
+mkdirSync(output, { recursive: true });
+copyFileSync(distribution, new URL("jsQR.js", output));
+copyFileSync(join(root, "LICENSE"), new URL("LICENSE-jsQR.txt", output));
+console.log("Offline QR decoder prepared from pinned jsqr package.");

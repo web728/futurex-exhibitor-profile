@@ -30,6 +30,10 @@ async function main() {
     MAIL_LOCAL_DIR: path.join(tmp, "mail"),
     OUTBOX_INLINE: "true",
     NEXT_TELEMETRY_DISABLED: "1",
+    EVENT_ENGAGEMENT_ENABLED: "true",
+    WARP_BAY_CAPTURE_ENABLED: "true",
+    VISITOR_NEW_REGISTRATION_ENABLED: "false",
+    VISITOR_ALLOW_TEST_SCANS: "true",
   };
   Object.assign(process.env, { MONGODB_URI: env.MONGODB_URI, AUTH_SECRET: env.AUTH_SECRET });
   await connect(env.MONGODB_URI);

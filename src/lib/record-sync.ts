@@ -21,7 +21,8 @@ export const REQUEST_UNCERTAIN_MESSAGE = "We could not confirm the result of thi
 export function isLiveSyncPath(path: string): boolean {
   const clean = path.replace(/\/$/, "") || "/";
   const moduleKey = "(?:catalogue|fascia|furniture|power|design|machinery|badges|possession)";
-  return ["/portal", "/portal/downloads", "/portal/profile", "/portal/stall", "/portal/notifications", "/admin", "/admin/approvals", "/admin/passes"].includes(clean)
+  return ["/portal", "/portal/downloads", "/portal/visitor-leads", "/admin/visitor-engagement", "/portal/profile", "/portal/stall", "/portal/notifications", "/admin", "/admin/approvals", "/admin/passes"].includes(clean)
+    || /^\/(?:admin\/visitor-engagement|portal\/visitor-leads)\/(?:registrations|attendance|leads|history|meetings)$/.test(clean)
     || new RegExp(`^/portal/${moduleKey}$`).test(clean)
     || /^\/portal\/passes\/(?:entry|removal|exit|[a-f0-9]{24})$/.test(clean)
     || new RegExp(`^/admin/exhibitors/[a-f0-9]{24}/${moduleKey}$`).test(clean);

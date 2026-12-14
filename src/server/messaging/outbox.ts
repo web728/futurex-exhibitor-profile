@@ -1,6 +1,6 @@
 
 import { Types } from "mongoose";
-import { AuthToken, Outbox, User, type OutboxDoc } from "@/server/models";
+import { AuthToken, Outbox, User, Visitor, type OutboxDoc } from "@/server/models";
 import {
   emailAdapterFromEnv,
   whatsappAdapterFromEnv,
@@ -73,6 +73,11 @@ const LOCK_MS = 5 * 60 * 1000;
 async function unusableAuthLink(
   msg: OutboxDoc,
 ): Promise<boolean> {
+  if (msg.template === "visitor-external-access") {
+    const match = /^visitor-external-access:([a-f0-9]{24}):([a-f0-9]{64})$/i.exec(msg.idempotencyKey);
+    if (!match || !msg.eventId) return true;
+    return !(await Visitor.exists({ _id: match[1], eventId: msg.eventId, email: msg.to, source: "warpbay", status: "approved", accessHash: match[2] }));
+  }
   if (
     msg.template !== "invite" &&
     msg.template !== "reset"
@@ -219,7 +224,7 @@ export async function processOutbox(
           $set: {
             status: "failed",
             lastError:
-              "Account link expired, used or replaced. Request a fresh invitation or password reset.",
+              msg.template === "visitor-external-access" ? "Visitor access was revoked or replaced. Queue fresh access from the verified roster." : "Account link expired, used or replaced. Request a fresh invitation or password reset.",
             lockedUntil: null,
           },
         });

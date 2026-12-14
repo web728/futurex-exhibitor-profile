@@ -97,6 +97,9 @@ const nextConfig: NextConfig = {
     "nodemailer",
   ],
 
+  async redirects() {
+    return [{ source: "/event-tools/visitor.html", destination: "/visitor", permanent: false }];
+  },
   async headers() {
     const securityHeaders = [
       {
@@ -165,6 +168,19 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+
+      // Embed only our scanner, from our own origin. Other pages keep DENY and frame-src none.
+      { source: "/event-tools/scanner.html", headers: [
+        { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=()" },
+        { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        { key: "Content-Security-Policy", value: csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'") },
+      ] },
+      ...["/portal/visitor-leads/scan", "/admin/visitor-engagement/scan"].map((source) => ({ source, headers: [
+        { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=()" },
+        { key: "Content-Security-Policy", value: csp.replace("frame-src 'none'", "frame-src 'self'") },
+      ] })),
+      { source: "/visitor/:path*", headers: sensitiveHeaders },
+      { source: "/event-tools/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "no-cache" }] },
 
       // Sensitive authentication routes.
       {

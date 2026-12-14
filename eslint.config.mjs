@@ -61,6 +61,7 @@ const eslintConfig = defineConfig([
 
     // Dependencies
     "node_modules/**",
+    "public/event-tools/vendor/**", // generated third-party QR decoder
 
     // Test output
     "coverage/**",

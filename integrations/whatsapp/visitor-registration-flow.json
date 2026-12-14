@@ -1,0 +1,95 @@
+{
+  "version": "7.3",
+  "screens": [
+    {
+      "id": "REGISTER",
+      "title": "Visitor Registration",
+      "terminal": true,
+      "success": true,
+      "data": {},
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "registration",
+            "children": [
+              {
+                "type": "TextHeading",
+                "text": "Futurex Visitor Registration"
+              },
+              {
+                "type": "TextBody",
+                "text": "By registering, the organizer records entrance and stall scans, timestamps and lead notes. Exhibitors you visit or contact can see your business profile. Contact the organizer for data access, corrections or deletion."
+              },
+              {
+                "type": "TextInput",
+                "name": "name",
+                "label": "Full name",
+                "required": true,
+                "max-chars": 120
+              },
+              {
+                "type": "TextInput",
+                "name": "email",
+                "label": "Email",
+                "input-type": "email",
+                "required": true,
+                "max-chars": 254
+              },
+              {
+                "type": "TextInput",
+                "name": "company",
+                "label": "Company",
+                "required": true,
+                "max-chars": 160
+              },
+              {
+                "type": "TextInput",
+                "name": "designation",
+                "label": "Designation",
+                "required": false,
+                "max-chars": 100
+              },
+              {
+                "type": "TextArea",
+                "name": "interests",
+                "label": "Business interests",
+                "required": false,
+                "max-length": 500
+              },
+              {
+                "type": "OptIn",
+                "name": "consent",
+                "label": "I agree to registration and recorded booth interactions.",
+                "required": true
+              },
+              {
+                "type": "OptIn",
+                "name": "shareContact",
+                "label": "Share my email and WhatsApp phone with exhibitors I visit or contact (optional).",
+                "required": false
+              },
+              {
+                "type": "Footer",
+                "label": "Submit registration",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "name": "${form.name}",
+                    "email": "${form.email}",
+                    "company": "${form.company}",
+                    "designation": "${form.designation}",
+                    "interests": "${form.interests}",
+                    "consent": "${form.consent}",
+                    "shareContact": "${form.shareContact}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

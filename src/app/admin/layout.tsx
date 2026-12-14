@@ -78,6 +78,11 @@ export default async function AdminLayout({
       icon: "verify",
     },
 
+    { href: "/admin/visitor-engagement", label: "Visitor Dashboard", icon: "dashboard", section: "Visitor Management" },
+    { href: "/admin/visitor-engagement/registrations", label: "All Visitors", icon: "exhibitors", section: "Visitor Management" },
+    { href: "/admin/visitor-engagement/scan", label: "Entry Scanner", icon: "verify", section: "Visitor Management" },
+    { href: "/admin/visitor-engagement/leads", label: "Lead Analytics", icon: "reports", section: "Business Networking" },
+    { href: "/admin/visitor-engagement/meetings", label: "Meetings", icon: "schedule", section: "Business Networking" },
     // Operations
     {
       href: "/admin/reports",
