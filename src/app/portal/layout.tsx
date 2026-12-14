@@ -1,3 +1,4 @@
+import { engagementEnabled } from "@/server/engagement-enabled";
 import { AppShell, type NavItem } from "@/components/shell/app-shell";
 import { logoutAction } from "@/app/actions/auth";
 import { requireExhibitorPage } from "@/server/session";
@@ -35,10 +36,12 @@ export default async function PortalLayout({ children }: { children: React.React
     { href: "/portal/passes/entry", label: PASS_TYPE_LABELS.material_entry, icon: "entryPass", section: "On Site" },
     { href: "/portal/passes/removal", label: PASS_TYPE_LABELS.temporary_removal, icon: "removalPass", section: "On Site" },
     { href: "/portal/passes/exit", label: PASS_TYPE_LABELS.exit, icon: "exitPass", section: "On Site" },
-    { href: "/portal/visitor-leads/scan", label: "Scan Visitor", icon: "verify", section: "Business Networking" },
-    { href: "/portal/visitor-leads/leads", label: "My Leads", icon: "exhibitors", section: "Business Networking" },
-    { href: "/portal/visitor-leads/meetings", label: "Meetings & Messages", icon: "schedule", section: "Business Networking" },
-    { href: "/portal/visitor-leads/roi", label: "Performance Report", icon: "reports", section: "Business Networking" },
+    ...(engagementEnabled() ? ([
+      { href: "/portal/visitor-leads/scan", label: "Scan Visitor", icon: "verify", section: "Business Networking" },
+      { href: "/portal/visitor-leads/leads", label: "My Leads", icon: "exhibitors", section: "Business Networking" },
+      { href: "/portal/visitor-leads/meetings", label: "Meetings & Messages", icon: "schedule", section: "Business Networking" },
+      { href: "/portal/visitor-leads/roi", label: "Performance Report", icon: "reports", section: "Business Networking" },
+    ] satisfies NavItem[]) : []),
     { href: "/portal/downloads", label: "Downloads & Resources", icon: "documents", section: "Information" },
     { href: "/portal/notifications", label: "Notifications", icon: "notifications", badge: unread || null, section: "Information" },
     { href: "/portal/schedule", label: "Exhibition Schedule", icon: "schedule", section: "Information" },

@@ -1,3 +1,4 @@
+import { engagementEnabled } from "@/server/engagement-enabled";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -40,7 +41,7 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHeader title={company.displayName || company.legalName} />
-      {process.env.EVENT_ENGAGEMENT_ENABLED === "true" && <div className="mb-6 grid gap-2 sm:grid-cols-2"><Link href="/portal/visitor-leads/scan" className="rounded-lg bg-amber-400 p-4 font-bold text-neutral-900">Scan Visitor <span className="block text-sm font-normal">Capture a visitor badge and save a lead.</span></Link><Link href="/portal/visitor-leads/leads" className="rounded-lg border bg-white p-4 font-bold">My Leads <span className="block text-sm font-normal">See saved visitors and download Excel.</span></Link></div>}
+      {engagementEnabled() && <div className="mb-6 grid gap-2 sm:grid-cols-2"><Link href="/portal/visitor-leads/scan" className="rounded-lg bg-amber-400 p-4 font-bold text-neutral-900">Scan Visitor <span className="block text-sm font-normal">Capture a visitor badge and save a lead.</span></Link><Link href="/portal/visitor-leads/leads" className="rounded-lg border bg-white p-4 font-bold">My Leads <span className="block text-sm font-normal">See saved visitors and download Excel.</span></Link></div>}
       {sp.pw ? <Alert tone="ok" className="mb-6" title="Password changed." /> : null}
       {!row.profileComplete || !stall ? (
         <Alert tone="warn" className="mb-6">

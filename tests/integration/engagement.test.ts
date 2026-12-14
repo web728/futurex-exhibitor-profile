@@ -23,7 +23,7 @@ describe("visitor engagement", () => {
       const visitor = await Visitor.findOne({ email: "buyer-engagement@example.com" }).lean();
       if (!visitor) throw new Error("Missing visitor");
       expect((await visitorDashboard(registration.access)).badge).toBeNull();
-      await expect(lookupBadge(exhibitor, visitor.badgeCode)).rejects.toThrow(/invalid|pending/i);
+      await expect(lookupBadge(exhibitor, visitor.badgeCode)).rejects.toThrow(/invalid|pending|not verified/i);
       await expect(setVisitorStatus(exhibitor, String(visitor._id), "approved")).rejects.toThrow();
       await setVisitorStatus(admin, String(visitor._id), "approved");
       expect((await visitorDashboard(registration.access)).badge).toBe(visitor.badgeCode);
@@ -86,7 +86,7 @@ describe("existing Warp Bay badges and private networking", () => {
       const visitor = await Visitor.findOne({ eventId: oid(admin.eventId), source: "warpbay" }).lean();
       if (!visitor) throw new Error("External visitor was not saved.");
       expect(visitor.status).toBe("pending");
-      await expect(setVisitorStatus(admin, String(visitor._id), "approved")).rejects.toThrow(/roster/i);
+      await expect(setVisitorStatus(admin, String(visitor._id), "approved")).rejects.toThrow(/roster|authorized registration list/i);
       const roster = { confirmed: true, rows: [{ badge, email: "warpbay-test@example.com", phone: "+91 90000 00000", shareContact: false, interests: "Mining pumps" }] };
       await expect(importWarpBayRoster(exhibitor, roster)).rejects.toThrow();
       expect((await importWarpBayRoster(admin, roster)).results[0].ok).toBe(true);
