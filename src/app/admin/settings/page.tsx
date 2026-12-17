@@ -3,7 +3,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { requireAdminPage } from "@/server/session";
 import { getConfigForAdmin } from "@/server/services/config";
-import { updateDeadlinesAction, updateEventSettingsAction, updateListAction, updateRatesAction, updateShellBandsAction, updateTermsAction, updateVenueAction } from "@/app/actions/admin";
+import { extendFormDeadlinesAction, updateDeadlinesAction, updateEventSettingsAction, updateListAction, updateRatesAction, updateShellBandsAction, updateTermsAction, updateVenueAction } from "@/app/actions/admin";
 import { getCurrentEvent } from "@/server/services/event";
 import { ActionForm } from "@/components/action-form";
 import { SubmitButton } from "@/components/form-bits";
@@ -134,10 +134,24 @@ export default async function SettingsPage() {
         <Card id="deadlines" className={sectionClass}>
           <CardHeader title="Form Deadlines (IST)" description="Forms lock for exhibitors after their deadline unless reopened individually. Leave empty for no deadline." />
           <CardBody>
+            {!ro ? (
+              <div className="mb-5 rounded border border-line bg-mist/40 p-4">
+                <h3 className="font-semibold text-ink">Extend Deadlines for All Exhibitors</h3>
+                <p className="mb-3 mt-1 text-sm text-steel">Choose a new date and time (IST). Earlier form deadlines will be extended, including expired deadlines. Later deadlines and forms without a deadline remain unchanged.</p>
+                <ActionForm action={extendFormDeadlinesAction.bind(null, v)} confirm="Extend earlier form deadlines for every exhibitor? No emails will be sent automatically.">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <Field label="New Deadline (IST)" htmlFor="bulk-deadline">
+                      <Input id="bulk-deadline" name="deadline" type="datetime-local" required />
+                    </Field>
+                    <SubmitButton variant="dark">Extend All Earlier Deadlines</SubmitButton>
+                  </div>
+                </ActionForm>
+              </div>
+            ) : null}
             <ActionForm action={updateDeadlinesAction.bind(null, v)}>
               <fieldset disabled={ro} className="grid min-w-0 items-end gap-4 sm:grid-cols-2 2xl:grid-cols-3">
                 {MODULE_KEYS.map((m) => (
-                  <Field key={m} label={MODULE_LABELS[m]} htmlFor={`dl-${m}`}>
+                  <Field key={`${m}:${v}`} label={MODULE_LABELS[m]} htmlFor={`dl-${m}`}>
                     <Input id={`dl-${m}`} name={m} type="datetime-local" defaultValue={toISTLocalInput(cfg.deadlines?.[m] ?? null)} />
                   </Field>
                 ))}

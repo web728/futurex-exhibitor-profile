@@ -5,10 +5,10 @@ import { audit } from "@/server/audit";
 import { badRequest, conflict, invalid, notFound } from "@/server/errors";
 import { MODULE_KEYS } from "@/lib/constants";
 import { contactEntrySchema, faqEntrySchema, scheduleEntrySchema, serviceEntrySchema } from "@/lib/schemas";
-import { parseISTLocal } from "@/lib/dates";
+import { parseISTLocal, toISTLocalInput } from "@/lib/dates";
 import { rupeesToPaise } from "@/lib/money";
 import { safeHttpsUrl } from "@/lib/sanitize";
-import { termsVersionStamp } from "./event";
+import { getConfig, termsVersionStamp } from "./event";
 
 function issues(e: z.ZodError) {
   return e.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
@@ -83,6 +83,27 @@ export async function updateDeadlines(actor: Actor, expectedVersion: number, inp
   }
   if (errors.length) throw invalid(errors);
   return applyUpdate(actor, expectedVersion, set, "config.deadlines_updated", Object.fromEntries(Object.entries(set).map(([k, v]) => [k, v?.toISOString() ?? null])));
+}
+
+/** Extend earlier published deadlines; never shorten later deadlines or lock open forms. */
+export async function extendFormDeadlines(actor: Actor, expectedVersion: number, value: string) {
+  assertSuperAdmin(actor);
+  const deadline = parseISTLocal(value);
+  if (!deadline || toISTLocalInput(deadline) !== value || deadline <= new Date()) {
+    throw badRequest("Choose a valid future date and time (IST).");
+  }
+  const config = await getConfig(actor.eventId);
+  if (config.version !== expectedVersion) throw conflict("Settings were changed by someone else. Reload and try again.");
+  const set: Record<string, Date> = {};
+  for (const key of MODULE_KEYS) {
+    const previous = config.deadlines?.[key];
+    if (previous && new Date(previous) < deadline) set[`deadlines.${key}`] = deadline;
+  }
+  const extended = Object.keys(set).length;
+  if (extended) {
+    await applyUpdate(actor, expectedVersion, set, "config.deadlines_extended", { extended, deadline: deadline.toISOString() });
+  }
+  return { extended };
 }
 
 const bandSchema = z.object({

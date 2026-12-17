@@ -34,6 +34,7 @@ import {
 } from "@/components/ui";
 
 import { StatusBadge } from "@/components/status-badge";
+import { ExhibitorEmailSelection } from "@/components/admin/exhibitor-email-selection";
 
 import {
   MODULE_KEYS,
@@ -90,6 +91,7 @@ export default async function ExhibitorsPage({
     state: sp.state,
     companyStatus: sp.status,
     page,
+    pageSize: 100,
   });
 
   const pages = Math.max(
@@ -155,6 +157,10 @@ export default async function ExhibitorsPage({
         title="Exhibitors"
         description="Manage exhibitor accounts, stall allocations and submission progress."
         actions={
+          <div className="flex flex-wrap gap-2">
+            {actor.role === "super_admin" ? (
+              <Link href="/admin/settings#deadlines" className={buttonVariants({ variant: "outline" })}>Extend Form Deadlines</Link>
+            ) : null}
           <Link
             href="/admin/exhibitors/new"
             className={cn(
@@ -171,6 +177,7 @@ export default async function ExhibitorsPage({
 
             Add Exhibitors
           </Link>
+          </div>
         }
       />
 
@@ -439,11 +446,7 @@ export default async function ExhibitorsPage({
 
           <CardBody className="p-0 sm:p-0">
             {res.rows.length ? (
-              <form
-                action="/admin/reports"
-                method="get"
-                className="min-w-0"
-              >
+              <ExhibitorEmailSelection key={qs({})}>
                 <Table
                   aria-label="Exhibitor directory"
                   className="min-w-[860px]"
@@ -684,6 +687,8 @@ export default async function ExhibitorsPage({
                 >
                   <Button
                     type="submit"
+                    formAction="/admin/reports"
+                    formMethod="get"
                     variant="outline"
                     size="sm"
                     className={cn(
@@ -758,7 +763,7 @@ export default async function ExhibitorsPage({
                     </nav>
                   </div>
                 </div>
-              </form>
+              </ExhibitorEmailSelection>
             ) : (
               <div className="p-4 sm:p-5">
                 <EmptyState

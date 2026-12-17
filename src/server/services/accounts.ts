@@ -156,7 +156,7 @@ export async function inspectInvite(raw: string): Promise<{ email: string; name:
   return { email: u.email, name: u.name };
 }
 
-async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "role">, raw: string, eventId: string | null) {
+async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "role">, raw: string, eventId: string | null, processNow = true) {
   const portal = user.role === "exhibitor" ? "exhibitor portal" : "admin console";
   const { text, html } = renderEmail({
     heading: "You're invited to Futurex Exhibitor Connect",
@@ -179,7 +179,7 @@ async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "r
     eventId,
     userId: user._id,
   });
-  await kickOutbox();
+  if (processNow) await kickOutbox();
 }
 
 export async function acceptInvite(raw: string, password: string): Promise<{ email: string }> {
@@ -208,6 +208,57 @@ export async function resendInvite(actor: Actor, userId: string) {
   await sendInviteEmail(user, raw, actor.eventId);
   await audit(actor, "account.invite_resent", { type: "user", id: user._id }, { email: user.email });
   return { expiresAt };
+}
+
+/** Send only to selected, eligible companies in the current event. Active accounts keep their passwords. */
+export async function resendExhibitorEmails(actor: Actor, companyIds: string[]) {
+  assertAdmin(actor);
+  const ids = [...new Set(companyIds.map((id) => oid(id).toString()))];
+  if (!ids.length || ids.length > 100) throw badRequest("Select between 1 and 100 exhibitors.");
+  const eventId = oid(actor.eventId);
+  const companies = await Company.find({ eventId, _id: { $in: ids } }).lean<CompanyDoc[]>();
+  const memberships = await Membership.find({ eventId, companyId: { $in: companies.map((c) => c._id) } }).lean();
+  const users = await User.find({ _id: { $in: memberships.map((m) => m.userId) }, role: "exhibitor", status: { $in: ["active", "invited"] } }).lean<UserDoc[]>();
+  const result = { invited: 0, reminded: 0, skipped: [] as string[], failed: [] as string[] };
+  for (const id of ids) {
+    const company = companies.find((c) => c._id.toString() === id);
+    const member = memberships.find((m) => m.companyId.toString() === id);
+    const user = member && users.find((u) => u._id.equals(member.userId));
+    if (!company || company.status !== "active" || !user || user.email !== company.accountEmail) {
+      result.skipped.push(company?.accountEmail ?? id);
+      continue;
+    }
+    try {
+      if (user.status === "invited") {
+        const { raw } = await issueToken("invite", user._id, oid(actor.userId));
+        await sendInviteEmail(user, raw, actor.eventId, false);
+        result.invited++;
+      } else {
+        const { text, html } = renderEmail({
+          heading: "Complete your exhibitor forms",
+          paragraphs: [
+            `Hello ${user.name},`,
+            "Please sign in to Futurex Exhibitor Connect, review your current form deadlines and complete any outstanding forms.",
+            "Use your existing password. If you have forgotten it, use Forgot Password on the login page.",
+          ],
+          cta: { label: "Open Exhibitor Portal", path: "/login" },
+        });
+        await enqueue({
+          channel: "email", to: user.email, subject: "Reminder: Complete your exhibitor forms",
+          text, html, template: "exhibitor-login-reminder",
+          idempotencyKey: `exhibitor-login-reminder:${randomToken(16)}`,
+          eventId, companyId: company._id, userId: user._id,
+        });
+        result.reminded++;
+      }
+    } catch {
+      result.failed.push(company.accountEmail);
+      continue;
+    }
+    await audit(actor, "account.bulk_email_queued", { type: "user", id: user._id, companyId: company._id }, { email: user.email, kind: user.status === "invited" ? "invite" : "reminder" });
+  }
+  if (result.invited || result.reminded) await kickOutbox();
+  return result;
 }
 
 export async function revokeInvite(actor: Actor, userId: string) {

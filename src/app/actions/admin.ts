@@ -18,6 +18,7 @@ import {
   parsePastedList,
   previewImport,
   resendInvite,
+  resendExhibitorEmails,
   revokeInvite,
   revokeSessions,
   setAdminRole,
@@ -33,7 +34,7 @@ import { setClearance, type ClearanceField } from "@/server/services/clearance";
 import { reviewPass, revokePass } from "@/server/services/passes";
 import { sendAnnouncement, sendModuleReminder } from "@/server/services/announcements";
 import { kickOutbox, processOutbox, retryOutboxMessage } from "@/server/messaging/outbox";
-import { moveCatalogueItem, saveCatalogueItem, setCatalogueImage, updateDeadlines, updateEventSettings, updateList, updateRates, updateShellBands, updateTerms, updateVenue } from "@/server/services/config";
+import { moveCatalogueItem, saveCatalogueItem, setCatalogueImage, extendFormDeadlines, updateDeadlines, updateEventSettings, updateList, updateRates, updateShellBands, updateTerms, updateVenue } from "@/server/services/config";
 
 const s = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const mod = (m: string): ModuleKey => {
@@ -93,6 +94,15 @@ export async function commitImportAction(rows: PreviewRow[], sendInvite: boolean
 
 export async function resendInviteAction(userId: string, _p: FormState, _fd: FormData) {
   return act((a) => resendInvite(a, userId), "New invitation queued. Earlier links no longer work.", ["/admin/exhibitors"]);
+}
+export async function resendExhibitorEmailsAction(_p: FormState, fd: FormData): Promise<FormState> {
+  const result = await run((a) => resendExhibitorEmails(a, fd.getAll("ids").map(String)));
+  if (!result.ok) return { ok: false, error: result.error };
+  const d = result.data;
+  const message = `${d.invited} invitation(s) and ${d.reminded} login reminder(s) queued. Check Communications for delivery status.`;
+  const problems = [d.skipped.length ? `Skipped (${d.skipped.length}): ${d.skipped.join(", ")}` : "", d.failed.length ? `Failed (${d.failed.length}): ${d.failed.join(", ")}` : ""].filter(Boolean).join(". ");
+  revalidatePath("/admin/communications");
+  return problems ? { ok: false, error: `${message} ${problems}` } : { ok: true, message };
 }
 export async function revokeInviteAction(userId: string, _p: FormState, _fd: FormData) {
   return act((a) => revokeInvite(a, userId), (d) => `${d.revoked} pending invitation(s) revoked.`, ["/admin/exhibitors"]);
@@ -219,6 +229,9 @@ export async function updateDeadlinesAction(version: number, _p: FormState, fd: 
   const input: Record<string, string> = {};
   for (const k of MODULE_KEYS) input[k] = s(fd, k);
   return act((a) => updateDeadlines(a, version, input), "Deadlines saved.", ["/"]);
+}
+export async function extendFormDeadlinesAction(version: number, _p: FormState, fd: FormData) {
+  return act((a) => extendFormDeadlines(a, version, s(fd, "deadline")), (d) => d.extended ? `${d.extended} form deadline(s) extended for all exhibitors. Later deadlines and open forms are unchanged.` : "No earlier deadlines needed extending.", ["/"]);
 }
 export async function updateShellBandsAction(version: number, _p: FormState, fd: FormData) {
   const n = Number(s(fd, "count"));
