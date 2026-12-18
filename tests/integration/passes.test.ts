@@ -138,6 +138,10 @@ describe("exit pass", () => {
     expect(approved.status).toBe("approved");
     const qr = qrParts(verificationPath(approved)!);
     expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(true);
+    await setClearance(admin, e.companyId!, "organizerDues", false, "Dues correction");
+    expect((await Pass.findById(exit._id).lean())?.status).toBe("revoked");
+    expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(false);
+    expect((await getCompanyPasses(e)).exitUnlocked).toBe(false);
   });
 
   it("allows exit first and reconciles against an entry submitted later", async () => {

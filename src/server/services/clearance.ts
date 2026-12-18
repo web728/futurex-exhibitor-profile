@@ -1,9 +1,11 @@
 import { Types } from "mongoose";
-import { Clearance, Company, Counter, Event, ModuleSubmission, type ClearanceDoc, type EventDoc } from "@/server/models";
+import { Clearance, Company, Counter, Event, ModuleSubmission, Pass, type ClearanceDoc, type EventDoc } from "@/server/models";
 import { assertAdmin, oid, type Actor } from "@/server/actor";
 import { audit } from "@/server/audit";
 import { badRequest, conflict, notFound } from "@/server/errors";
-import { notifyCompany } from "./notify";
+import { notifyCompany, notifyAdmins } from "./notify";
+import { possessionIsApproved } from "@/lib/clearance-state";
+import { revokePass } from "./passes";
 
 export type ClearanceField = "fullPayment" | "organizerDues" | "contractorDues" | "exitReleased" | "bonafideReleased";
 
@@ -19,7 +21,7 @@ const LABELS: Record<ClearanceField, string> = {
  * Record a manual confirmation. There is no ledger or payment module – staff confirm offline checks.
  * Guards: exit release needs organizer + contractor dues (or N/A); bonafide needs full payment.
  */
-export async function setClearance(actor: Actor, companyId: string, field: ClearanceField, value: boolean, note = "", notApplicable = false) {
+export async function setClearance(actor: Actor, companyId: string, field: ClearanceField, value: boolean, note = "", notApplicable = false, notifyExistingWithdrawal = false) {
   assertAdmin(actor);
   const eventId = oid(actor.eventId);
   const cid = oid(companyId);
@@ -35,8 +37,10 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
     if (!(current.contractorDues?.value || current.contractorDues?.notApplicable)) throw badRequest("Confirm contractor dues are cleared (or not applicable) before releasing the exit pass.");
   }
   if (value && field === "bonafideReleased" && !current.fullPayment?.value) throw badRequest("Confirm full payment before releasing the bonafide certificate.");
-  if (!value && field === "fullPayment" && current.bonafideReleased?.value) throw badRequest("Withdraw the bonafide certificate before un-confirming payment.");
-  if (!value && (field === "organizerDues" || field === "contractorDues") && current.exitReleased?.value) throw badRequest("Withdraw the exit release first.");
+  if (notifyExistingWithdrawal && (field !== "fullPayment" || value || current.fullPayment?.value || !current.fullPayment?.at)) throw badRequest("Only previously withdrawn payments can receive this correction.");
+  const withdrawal = !value && (!!current[field]?.value || (field === "contractorDues" && !!current.contractorDues?.notApplicable && !notApplicable));
+  const reason = note.trim().slice(0, 500) || "Approval withdrawn by the organizer. Please contact the organizer to resolve the outstanding requirement.";
+  const withdrawExit = !value && (field === "exitReleased" || field === "organizerDues" || (field === "contractorDues" && !notApplicable));
 
   const now = new Date();
   // Reconfirming an already released certificate preserves its issuance and outbox key.
@@ -47,13 +51,56 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
     [`${field}.by`]: oid(actor.userId),
     [`${field}.byName`]: actor.name,
     [`${field}.at`]: issuedAt,
-    [`${field}.note`]: note.slice(0, 500),
+    [`${field}.note`]: value || notApplicable ? note.slice(0, 500) : reason,
   };
   if (field === "contractorDues") set["contractorDues.notApplicable"] = notApplicable && !value ? true : notApplicable;
-  if (!value && field === "fullPayment") set.paymentReview = null;
+  const dependent: string[] = [];
+  function withdrawDependent(key: ClearanceField) {
+    if (!current[key]?.value) return;
+    Object.assign(set, { [`${key}.value`]: false, [`${key}.by`]: oid(actor.userId), [`${key}.byName`]: actor.name, [`${key}.at`]: now, [`${key}.note`]: reason });
+    dependent.push(LABELS[key]);
+  }
+  // A previous withdrawal (including a legacy record) must never revive an old possession letter.
+  if (field === "fullPayment" && (!value || !current.fullPayment?.value)) {
+    if (!value) {
+      set.paymentReview = null;
+      set.possessionWithdrawnAt = now;
+      withdrawDependent("bonafideReleased");
+    } else {
+      set.possessionWithdrawnAt = current.possessionWithdrawnAt ?? current.fullPayment?.at ?? now;
+      withdrawDependent("bonafideReleased");
+    }
+  }
+  if (withdrawExit && field !== "exitReleased") withdrawDependent("exitReleased");
   const updated = await Clearance.updateOne({ _id: current._id, version: current.version }, { $set: set, $inc: { version: 1 } });
   if (!updated.matchedCount) throw conflict();
   await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable, ...(directPaymentApproval ? { approvalPath: "direct_admin" } : {}) });
+
+  // Reset only the approval; the exhibitor's submitted data and revision history stay intact.
+  if (field === "fullPayment" && (!value || !current.fullPayment?.value)) {
+    const cutoff = value ? (current.possessionWithdrawnAt ?? current.fullPayment?.at ?? now) : now;
+    const possession = await ModuleSubmission.findOneAndUpdate(
+      { eventId, companyId: cid, module: "possession", status: "approved", $or: [{ "review.at": { $lte: cutoff } }, { "review.at": null }] },
+      { $set: { status: "submitted", review: null }, $inc: { version: 1 } },
+      { returnDocument: "before" },
+    ).lean();
+    if (possession) {
+      dependent.push("Stall Possession Authorization");
+      await audit(actor, "possession.approval_withdrawn", { type: "module", id: possession._id, companyId: cid }, { reason, revision: possession.revision });
+    }
+  }
+  if (withdrawExit || (value && field === "exitReleased" && !current.exitReleased?.value)) {
+    const exit = await Pass.findOne({ eventId, companyId: cid, type: "exit", status: "approved" }).lean();
+    if (exit) {
+      await revokePass(actor, String(exit._id), reason);
+      dependent.push("Approved Exit Gate Pass");
+    }
+  }
+  if (!value && (withdrawal || dependent.length || notifyExistingWithdrawal)) {
+    const body = `${LABELS[field]} approval has been withdrawn. ${dependent.length ? "Also withdrawn: " + dependent.join(", ") + ". " : ""}Reason: ${reason} Your other submitted forms are unchanged. Please review your status in the portal.`;
+    await notifyCompany(eventId, cid, { title: "Approval withdrawn", body, link: "/portal", key: `clearance-withdrawn:${cid}:${current.version}:${field}` });
+    await notifyAdmins(eventId, { title: "Exhibitor approval withdrawn", body, link: `/admin/exhibitors/${cid}`, companyId: cid, key: `clearance-admin-withdrawn:${cid}:${current.version}:${field}`, email: false });
+  }
 
   if (value && field === "fullPayment" && !current.fullPayment?.value) await notifyCompany(eventId, cid, { title: "Payment approved", body: "Your payment has been confirmed by the organizer.", link: "/portal", key: `payment-final:${cid}:${current.version}` });
   if (value && field === "exitReleased") {
@@ -94,7 +141,7 @@ export async function documentAvailability(eventId: string, companyId: string) {
     Clearance.findOne({ eventId: ev, companyId: cid }).lean<ClearanceDoc>(),
     ModuleSubmission.findOne({ eventId: ev, companyId: cid, module: "possession" }, { status: 1, review: 1, submitted: 1, revision: 1 }).lean(),
   ]);
-  const possessionAuthorized = possession?.status === "approved";
+  const possessionAuthorized = possessionIsApproved(clearance, possession);
   const bonafideReleased = !!clearance?.bonafideReleased?.value && !!clearance?.fullPayment?.value;
   const documents: IssuedDocument[] = [
     {

@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { Approval, Company, EventConfig, Membership, ModuleSubmission, Pass, Revision, Stall, User, type CompanyDoc, type EventConfigDoc, type ModuleSubmissionDoc, type StallDoc, type UserDoc } from "@/server/models";
+import { Approval, Clearance, Company, EventConfig, Membership, ModuleSubmission, Pass, Revision, Stall, User, type CompanyDoc, type EventConfigDoc, type ModuleSubmissionDoc, type StallDoc, type UserDoc } from "@/server/models";
 import { assertAdmin, oid, type Actor } from "@/server/actor";
 import { MODULE_KEYS, type ModuleKey, type SubmissionStatus } from "@/lib/constants";
 import { escapeRegex } from "@/lib/sanitize";
@@ -7,6 +7,7 @@ import type { CatalogueData } from "@/lib/schemas";
 import { wordCount } from "@/lib/text";
 import { APPROVAL_MODULES, applicability, requiresApproval, type Applicability } from "./modules";
 import { isProfileComplete } from "./profile";
+import { clearanceSummary, possessionIsApproved } from "@/lib/clearance-state";
 
 export interface ModuleCell {
   module: ModuleKey;
@@ -28,6 +29,7 @@ export interface CompanyRow {
   applicableCount: number;
   doneCount: number;
   progress: number;
+  clearance: ReturnType<typeof clearanceSummary>;
   overdueCount: number;
   awaitingApprovalCount: number;
   flaggedCount: number;
@@ -69,12 +71,14 @@ export async function buildCompanyRows(eventId: Types.ObjectId, filter: Record<s
   ]);
   if (!config) return [];
   const ids = companies.map((c) => c._id);
-  const [stalls, subs, members] = await Promise.all([
+  const [stalls, subs, members, clearances] = await Promise.all([
     Stall.find({ eventId, companyId: { $in: ids } }).lean<StallDoc[]>(),
     ModuleSubmission.find({ eventId, companyId: { $in: ids } }, { draft: 0 }).lean<ModuleSubmissionDoc[]>(),
     Membership.find({ eventId, companyId: { $in: ids } }).lean(),
+    Clearance.find({ eventId, companyId: { $in: ids } }).lean(),
   ]);
   const users = await User.find({ _id: { $in: members.map((m) => m.userId) } }, { email: 1, status: 1, lastLoginAt: 1 }).lean<UserDoc[]>();
+  const clearanceBy = new Map(clearances.map(c => [String(c.companyId), c]));
   const stallBy = new Map(stalls.map((s) => [s.companyId.toString(), s]));
   const userBy = new Map(members.map((m) => [m.companyId.toString(), users.find((u) => u._id.equals(m.userId)) ?? null]));
   const subBy = new Map<string, ModuleSubmissionDoc>();
@@ -85,7 +89,13 @@ export async function buildCompanyRows(eventId: Types.ObjectId, filter: Record<s
   const now = new Date();
   return companies.map((company) => {
     const stall = stallBy.get(company._id.toString()) ?? null;
-    const modules = MODULE_KEYS.map((m) => moduleCell(m, stall, subBy.get(`${company._id}:${m}`), config, now));
+    const payment = clearanceBy.get(String(company._id));
+    const possession = subBy.get(`${company._id}:possession`);
+    const clearance = clearanceSummary(payment, possession);
+    const modules = MODULE_KEYS.map((m) => {
+      const sub = subBy.get(`${company._id}:${m}`);
+      return moduleCell(m, stall, m === "possession" && sub?.status === "approved" && !clearance.possessionApproved ? { ...sub, status: "submitted" } : sub, config, now);
+    });
     const applicable = modules.filter((m) => m.applicability !== "not_applicable");
     const done = applicable.filter(isDone).length;
     const profileComplete = isProfileComplete(company);
@@ -99,6 +109,7 @@ export async function buildCompanyRows(eventId: Types.ObjectId, filter: Record<s
       applicableCount: applicable.length,
       doneCount: done,
       progress: Math.round((doneAll / total) * 100),
+      clearance,
       overdueCount: modules.filter((m) => m.overdue).length,
       awaitingApprovalCount: modules.filter((m) => m.awaitingApproval).length,
       flaggedCount: modules.reduce((s, m) => s + m.flags, 0),
@@ -190,6 +201,7 @@ export async function adminOverview(actor: Actor) {
     invited: rows.filter((r) => r.account?.status === "invited").length,
     active: rows.filter((r) => r.account?.status === "active").length,
     complete: rows.filter((r) => r.progress === 100).length,
+    allCleared: rows.filter((r) => r.progress === 100 && r.clearance.allCleared).length,
     overdueCompanies: rows.filter((r) => r.overdueCount > 0).length,
     awaitingApproval: rows.reduce((s, r) => s + r.awaitingApprovalCount, 0),
     flagged: rows.filter((r) => r.flaggedCount > 0 || r.duplicateStall).length,
@@ -203,8 +215,11 @@ export async function adminOverview(actor: Actor) {
 export async function approvalQueue(actor: Actor) {
   assertAdmin(actor);
   const eventId = oid(actor.eventId);
-  const subs = await ModuleSubmission.find({ eventId, status: "submitted", module: { $in: APPROVAL_MODULES } }, { draft: 0 }).sort({ submittedAt: 1 }).lean<ModuleSubmissionDoc[]>();
-  const pending = subs.filter((s) => requiresApproval(s.module, s.submitted));
+  const subs = await ModuleSubmission.find({ eventId, $or: [{ status: "submitted", module: { $in: APPROVAL_MODULES } }, { status: "approved", module: "possession" }] }, { draft: 0 }).sort({ submittedAt: 1 }).lean<ModuleSubmissionDoc[]>();
+  const approvedPossession = subs.filter(s => s.module === "possession" && s.status === "approved");
+  const clearances = await Clearance.find({ eventId, companyId: { $in: approvedPossession.map(s => s.companyId) } }).lean();
+  const clearanceBy = new Map(clearances.map(c => [String(c.companyId), c]));
+  const pending = subs.filter((s) => requiresApproval(s.module, s.submitted) && (s.status === "submitted" || !possessionIsApproved(clearanceBy.get(String(s.companyId)), s)));
   const passes = await Pass.find({ eventId, status: "submitted" }).sort({ submittedAt: 1 }).lean();
   const companyIds = [...pending.map((s) => s.companyId), ...passes.map((p) => p.companyId)];
   const companies = await Company.find({ _id: { $in: companyIds } }, { legalName: 1, displayName: 1, status: 1 }).lean();

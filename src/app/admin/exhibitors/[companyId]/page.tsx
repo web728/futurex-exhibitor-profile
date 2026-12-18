@@ -15,6 +15,7 @@ import { oid } from "@/server/actor";
 import {
   cancelCompanyAction,
   clearanceAction,
+  notifyPaymentWithdrawalAction,
   deleteCompanyAction,
   resendInviteAction,
   revokeInviteAction,
@@ -55,11 +56,11 @@ function ClearanceRow({ companyId, field, label, conf, extra, confirm, approveLa
           </p>
         ) : null}
       </div>
-      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} confirm={on ? undefined : confirm} className="flex min-w-0 flex-wrap items-center gap-2 space-y-0">
+      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} confirm={on ? "Withdraw this approval? Dependent approvals may be withdrawn and the exhibitor will be notified." : confirm} className="flex min-w-0 flex-wrap items-center gap-2 space-y-0">
         <label className="sr-only" htmlFor={`${field}-note`}>
           Note
         </label>
-        <Input id={`${field}-note`} name="note" placeholder="Note (e.g. receipt ref.)" className="h-10 min-w-0 flex-1 basis-48" />
+        <Input id={`${field}-note`} name="note" placeholder={on ? "Reason for withdrawal" : "Note (optional)"} className="h-10 min-w-0 flex-1 basis-48" />
         {extra}
         <SubmitButton size="sm" variant={on ? "outline" : "dark"} className="min-h-10 px-3">
           {on ? "Withdraw" : approveLabel}
@@ -133,8 +134,17 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
         </Alert>
       ) : null}
 
+      {row && <Card className="mb-5">
+        <CardHeader title="Approval Status" actions={<Badge tone={row.clearance.allCleared ? "ok" : "warn"}>{row.clearance.allCleared ? "All clearances complete" : "Clearances pending"}</Badge>} />
+        <CardBody className="flex flex-wrap gap-2">
+          <Badge tone={row.clearance.payment ? "ok" : "warn"}>{row.clearance.paymentLabel}</Badge>
+          <Badge tone={row.clearance.possessionApproved ? "ok" : "warn"}>{row.clearance.possessionApproved ? "Possession approved" : "Possession pending"}</Badge>
+          <Badge tone={row.clearance.bonafide ? "ok" : "warn"}>{row.clearance.bonafide ? "Bonafide issued" : "Bonafide pending"}</Badge>
+          <Badge tone={row.clearance.exitReleased ? "ok" : "warn"}>{row.clearance.exitReleased ? "Exit released" : "Exit pending"}</Badge>
+        </CardBody>
+      </Card>}
       <Card>
-        <CardHeader title="Forms" description={row ? `${row.progress}% complete · ${row.doneCount}/${row.applicableCount} forms` : ""} />
+        <CardHeader title="Forms & Profile Completion" description={row ? `${row.progress}% complete · ${row.doneCount}/${row.applicableCount} forms` : ""} />
         <CardBody className="p-0 sm:p-0">
           <Table className="min-w-[540px]">
             <thead>
@@ -285,8 +295,14 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           <CardHeader title="Clearances" description="Recorded by the organizers after verification." />
           <CardBody>
             <ul>
-              <li className="pb-3 text-sm"><Badge tone={clearance?.paymentReview?.status === "verified" || clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Payment finally approved" : clearance?.paymentReview?.status === "verified" ? "Verified by Accounts Team" : "Accounts verification pending"}</Badge>{clearance?.paymentReview?.at && <p className="mt-2 text-xs text-steel">{clearance.paymentReview.byName} · {formatIST(clearance.paymentReview.at)}</p>}</li>
+              <li className="pb-3 text-sm"><Badge tone={clearance?.paymentReview?.status === "verified" || clearance?.fullPayment?.value ? "ok" : "warn"}>{row?.clearance.paymentLabel ?? "Payment not confirmed"}</Badge>{clearance?.paymentReview?.at && <p className="mt-2 text-xs text-steel">{clearance.paymentReview.byName} · {formatIST(clearance.paymentReview.at)}</p>}</li>
               <ClearanceRow companyId={companyId} field="fullPayment" label="Full Payment Received — Final Approval" conf={clearance?.fullPayment} approveLabel={clearance?.paymentReview?.status === "verified" ? "Final Approve Payment" : "Approve Payment Directly"} confirm="Have you confirmed full payment was received? This records final payment approval." />
+              {row?.clearance.paymentWithdrawn && <li className="border-b border-line py-3">
+                <ActionForm action={notifyPaymentWithdrawalAction.bind(null, companyId)} confirm="Send a payment withdrawal correction to this exhibitor and remove any remaining invalid possession/bonafide approval?">
+                  <Input name="note" aria-label="Correction reason" placeholder="Reason for correction (optional)" defaultValue={clearance?.fullPayment?.note || ""} />
+                  <SubmitButton size="sm" variant="outline">Send Withdrawal Correction</SubmitButton>
+                </ActionForm>
+              </li>}
               <ClearanceRow companyId={companyId} field="bonafideReleased" label="Bonafide Exhibitor Certificate Released" conf={clearance?.bonafideReleased} />
               <ClearanceRow companyId={companyId} field="organizerDues" label="Organizer Dues Cleared" conf={clearance?.organizerDues} />
               <ClearanceRow
@@ -299,14 +315,12 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
               <ClearanceRow companyId={companyId} field="exitReleased" label="Exit Gate Pass Released" conf={clearance?.exitReleased} />
             </ul>
             <div className="mt-3 flex flex-wrap gap-2 text-sm">
-              {clearance?.bonafideReleased?.value ? (
+              {row?.clearance.bonafide ? (
                 <a className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/api/documents/bonafide?companyId=${companyId}`}>
                   Bonafide Exhibitor Certificate
                 </a>
               ) : null}
-              <a className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/api/documents/possession?companyId=${companyId}`}>
-                Stall Possession Authorization
-              </a>
+              {row?.clearance.possessionApproved ? <a className="break-words underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-current" href={`/api/documents/possession?companyId=${companyId}`}>Download Stall Possession Authorization</a> : <Link className="underline" href={`/admin/exhibitors/${companyId}/possession`}>Review Possession — {row?.clearance.payment ? "Approval pending" : "Payment pending"}</Link>}
             </div>
           </CardBody>
         </Card>

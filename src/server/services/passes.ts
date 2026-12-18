@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { Approval, Clearance, Company, Counter, Event, Pass, Revision, Stall, type ClearanceDoc, type CompanyDoc, type EventDoc, type PassDoc, type StallDoc } from "@/server/models";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
 import { audit } from "@/server/audit";
+import { exitIsReleased } from "@/lib/clearance-state";
 import { badRequest, conflict, forbidden, invalid, notFound } from "@/server/errors";
 import { PASS_TYPE_CODES, PASS_TYPE_LABELS, type PassType } from "@/lib/constants";
 import { passDraftSchema, validatePassSubmit, type PassDraft } from "@/lib/schemas";
@@ -62,7 +63,7 @@ export async function getCompanyPasses(actor: Actor, companyIdInput?: string | n
     removals: passes.filter((p) => p.type === "temporary_removal"),
     exit: passes.find((p) => p.type === "exit") ?? null,
     clearance,
-    exitUnlocked: !!clearance?.exitReleased?.value,
+    exitUnlocked: exitIsReleased(clearance),
   };
 }
 
@@ -155,7 +156,7 @@ async function loadOwnPass(actor: Actor, passId: string): Promise<PassDoc> {
 async function assertExitStillReleased(pass: PassDoc) {
   if (pass.type !== "exit") return;
   const c = await Clearance.findOne({ eventId: pass.eventId, companyId: pass.companyId }).lean<ClearanceDoc>();
-  if (!c?.exitReleased?.value) throw forbidden("Confirm dues clearance and release the exit pass before approving it.");
+  if (!exitIsReleased(c)) throw forbidden("Confirm dues clearance and release the exit pass before approving it.");
 }
 
 export async function savePassDraft(actor: Actor, passId: string, raw: unknown, expectedDocVersion: number) {
@@ -345,6 +346,10 @@ export async function verifyPass(actor: Actor, passNumber: string, version: numb
   const expected = passToken(pass._id.toString(), pass.approvedVersion, pass.verifyNonce);
   if (!safeEqualHex(expected, token)) return { valid: false, reason: "QR signature does not match – the printout is outdated or forged.", pass, company };
   if (company?.status === "cancelled") return { valid: false, reason: "Exhibitor participation is cancelled.", pass, company };
+  if (pass.type === "exit") {
+    const clearance = await Clearance.findOne({ eventId: pass.eventId, companyId: pass.companyId }).lean<ClearanceDoc>();
+    if (!exitIsReleased(clearance)) return { valid: false, reason: "Exit clearance withdrawn or pending.", pass, company };
+  }
   const stall = await Stall.findOne({ eventId: pass.eventId, companyId: pass.companyId }).lean<StallDoc>();
   return { valid: true, pass, company, stall };
 }

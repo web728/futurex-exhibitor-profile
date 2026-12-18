@@ -58,7 +58,7 @@ const STATES = [
   ["awaiting_approval", "Awaiting Approval"],
   ["revised", "Revised"],
   ["flagged", "Flagged or Duplicate Stall"],
-  ["complete", "Complete"],
+  ["complete", "Forms complete"],
 ] as const;
 
 interface ExhibitorsPageProps {
@@ -472,7 +472,7 @@ export default async function ExhibitorsPage({
                       </Th>
 
                       <Th className="min-w-[150px]">
-                        Progress
+                        Forms Completion & Clearance
                       </Th>
 
                       <Th className="min-w-[160px]">
@@ -618,8 +618,9 @@ export default async function ExhibitorsPage({
                             <div className="min-w-[120px]">
                               <Progress
                                 value={r.progress}
-                                label={`Progress for ${r.company.legalName}`}
+                                label={`Form completion for ${r.company.legalName}`}
                               />
+                              <div className="mt-1 flex flex-wrap gap-1"><Badge tone={r.clearance.payment ? "ok" : "warn"}>{r.clearance.paymentLabel}</Badge><Badge tone={r.clearance.allCleared ? "ok" : "warn"}>{r.clearance.allCleared ? "All cleared" : "Clearances pending"}</Badge></div>
                             </div>
                           </Td>
 

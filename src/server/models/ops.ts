@@ -85,6 +85,7 @@ export interface ClearanceDoc {
   eventId: Types.ObjectId;
   companyId: Types.ObjectId;
   fullPayment: Confirmation;
+  possessionWithdrawnAt?: Date | null;
   paymentReview?: { status: "requested" | "verified" | "not_received"; at: Date; by: Types.ObjectId; byName: string; note: string } | null;
   organizerDues: Confirmation;
   contractorDues: Confirmation & { notApplicable: boolean };
@@ -108,6 +109,7 @@ const clearanceSchema = new Schema<ClearanceDoc>(
     eventId: { type: Schema.Types.ObjectId, required: true },
     companyId: { type: Schema.Types.ObjectId, required: true },
     fullPayment: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
+    possessionWithdrawnAt: { type: Date, default: null },
     paymentReview: { type: new Schema({ status: { type: String, enum: ["requested", "verified", "not_received"] }, at: Date, by: Schema.Types.ObjectId, byName: String, note: String }, { _id: false }), default: null },
     organizerDues: { type: new Schema(confirmationDef, { _id: false }), default: () => ({}) },
     contractorDues: { type: new Schema({ ...confirmationDef, notApplicable: { type: Boolean, default: false } }, { _id: false }), default: () => ({}) },

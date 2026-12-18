@@ -20,6 +20,7 @@ import {
 } from "@/server/models";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
 import { audit } from "@/server/audit";
+import { possessionIsApproved } from "@/lib/clearance-state";
 import { badRequest, conflict, forbidden, invalid, locked, notFound } from "@/server/errors";
 import { MODULE_LABELS, MODULE_PATHS, isBare, type ModuleKey, type SubmissionStatus } from "@/lib/constants";
 import {
@@ -179,7 +180,9 @@ export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K
     ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }).lean<ModuleSubmissionDoc>(),
     lockState(ctx.config, ctx.eventId, ctx.companyId, module),
   ]);
-  const status: SubmissionStatus = sub?.status ?? "not_started";
+  const payment = module === "possession" && sub?.status === "approved" ? await Clearance.findOne({ eventId: ctx.eventId, companyId: ctx.companyId }).lean<ClearanceDoc>() : null;
+  const stalePossession = module === "possession" && sub?.status === "approved" && !possessionIsApproved(payment, sub);
+  const status: SubmissionStatus = stalePossession ? "submitted" : sub?.status ?? "not_started";
   const parse = (raw: unknown) => {
     const r = parseDraft(module, raw ?? {});
     return r.ok ? r.data : emptyModuleData(module);
@@ -206,7 +209,7 @@ export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K
     draftSavedAt: sub?.draftSavedAt?.toISOString() ?? null,
     hasUnsubmittedChanges,
     requiresApproval: requiresApproval(module, sub?.submitted ?? data),
-    review: sub?.review ? { revision: sub.review.revision, decision: sub.review.decision, reason: sub.review.reason, byName: sub.review.byName, at: sub.review.at.toISOString() } : null,
+    review: !stalePossession && sub?.review ? { revision: sub.review.revision, decision: sub.review.decision, reason: sub.review.reason, byName: sub.review.byName, at: sub.review.at.toISOString() } : null,
     flags: (sub?.flags ?? []).map((f) => ({ ...f, at: f.at })),
     lock: { deadline: lock.deadline ? new Date(lock.deadline).toISOString() : null, deadlinePassed: lock.deadlinePassed, locked: lock.locked, unlockExpiresAt: lock.unlock?.expiresAt.toISOString() ?? null },
     overdue: isOverdue(status, lock),
@@ -525,9 +528,12 @@ export async function reviewModule(
   if (module === "design" && decision === "approved") assertApplicable(module, ctx.stall);
   // Admin approval also serves as direct technical review when department staff are unavailable.
   const directDesignApproval = module === "design" && decision === "approved" && sub.status !== "approved" && (sub.technicalReview?.decision !== "approved" || sub.technicalReview.revision !== revision);
+  const reviewStartedAt = new Date();
+  let possessionAlreadyValid = false;
   if (module === "possession" && decision === "approved") {
     const clearance = await Clearance.findOne({ eventId: ctx.eventId, companyId: ctx.companyId }).lean<ClearanceDoc>();
     if (!clearance?.fullPayment?.value) throw badRequest("Confirm full payment before authorizing possession.");
+    possessionAlreadyValid = possessionIsApproved(clearance, sub);
     if (ctx.stall && isBare(ctx.stall.scheme)) {
       const design = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module: "design" }, { status: 1 }).lean();
       if (design?.status !== "approved") throw badRequest("The stall design must be approved before possession can be authorized.");
@@ -535,8 +541,8 @@ export async function reviewModule(
   }
   const now = new Date();
   // Preserve the issuance when an identical possession revision is reconfirmed.
-  const issuedAt = module === "possession" && decision === "approved" && sub.status === "approved" && sub.review?.revision === revision
-    ? sub.review.at ?? now : now;
+  const issuedAt = module === "possession" && decision === "approved" && possessionAlreadyValid && sub.review?.revision === revision
+    ? sub.review.at ?? now : module === "possession" && decision === "approved" ? reviewStartedAt : now;
   const res = await ModuleSubmission.updateOne(
     { _id: sub._id, version: sub.version, revision },
     {

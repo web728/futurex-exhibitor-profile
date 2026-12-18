@@ -200,10 +200,10 @@ export default async function AdminHome({
           />
 
           <Stat
-            label="Complete"
+            label="Forms Complete"
             value={o.complete}
             tone="ok"
-            hint="All requirements completed"
+            hint={`${o.allCleared} exhibitors fully cleared`}
           />
 
           <Stat

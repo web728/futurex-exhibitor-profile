@@ -4,18 +4,20 @@ import type { Actor } from "@/server/actor";
 
 const db = vi.hoisted(() => ({
   company: vi.fn(), exists: vi.fn(), stall: vi.fn(), clearance: vi.fn(), updateClearance: vi.fn(),
-  submission: vi.fn(), updateSubmission: vi.fn(), approval: vi.fn(), audit: vi.fn(), notify: vi.fn(),
+  submission: vi.fn(), updateSubmission: vi.fn(), resetPossession: vi.fn(), exitPass: vi.fn(), revokeExit: vi.fn(), notifyAdmins: vi.fn(), approval: vi.fn(), audit: vi.fn(), notify: vi.fn(),
 }));
 vi.mock("@/server/models", () => ({
   Company: { findOne: db.company, exists: db.exists }, Stall: { findOne: db.stall },
   Clearance: { findOne: db.clearance, updateOne: db.updateClearance },
-  ModuleSubmission: { findOne: db.submission, updateOne: db.updateSubmission },
+  ModuleSubmission: { findOne: db.submission, updateOne: db.updateSubmission, findOneAndUpdate: db.resetPossession },
+  Pass: { findOne: db.exitPass },
   Approval: { create: db.approval }, CatalogueItem: {}, FormUnlock: {}, Revision: {}, Counter: {}, Event: {},
 }));
 vi.mock("@/server/services/event", () => ({ getConfig: vi.fn().mockResolvedValue({}) }));
 vi.mock("@/server/services/assets", () => ({ assertAssetsOwned: vi.fn() }));
+vi.mock("@/server/services/passes", () => ({ revokePass: db.revokeExit }));
 vi.mock("@/server/audit", () => ({ audit: db.audit }));
-vi.mock("@/server/services/notify", () => ({ notifyCompany: db.notify, notifyAdmins: vi.fn(), notifyDepartment: vi.fn() }));
+vi.mock("@/server/services/notify", () => ({ notifyCompany: db.notify, notifyAdmins: db.notifyAdmins, notifyDepartment: vi.fn() }));
 
 import { setClearance } from "@/server/services/clearance";
 import { reviewModule } from "@/server/services/modules";
@@ -38,6 +40,8 @@ beforeEach(() => {
   db.submission.mockReturnValue(lean({ _id: recordId, version: 2, revision: 1, submitted: { heightFeet: "8" }, status: "submitted" }));
   db.updateClearance.mockResolvedValue({ matchedCount: 1 });
   db.updateSubmission.mockResolvedValue({ matchedCount: 1 });
+  db.resetPossession.mockReturnValue(lean(null));
+  db.exitPass.mockReturnValue(lean(null));
 });
 
 describe("direct admin approvals", () => {
@@ -83,5 +87,35 @@ describe("direct admin approvals", () => {
     db.submission.mockReturnValueOnce(lean({ _id: recordId, version: 2, revision: 1, submitted: { representativeName: "Test" }, status: "submitted" })).mockReturnValueOnce(lean({ status: "approved" }));
     await reviewModule(admin, "possession", String(companyId), "approved", 1, "");
     expect(db.updateSubmission).toHaveBeenCalled();
+  });
+});
+
+describe("withdrawal correction", () => {
+  it("withdraws payment and dependent certificate, keeps submission data and notifies only the company", async () => {
+    const admin = actor("admin");
+    db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, fullPayment: { value: true }, bonafideReleased: { value: true } }));
+    db.resetPossession.mockReturnValue(lean({ _id: recordId, revision: 1 }));
+    await setClearance(admin, String(companyId), "fullPayment", false, "Approved by mistake");
+    const update = db.updateClearance.mock.calls[0][1].$set;
+    expect(update).toMatchObject({ "fullPayment.value": false, "bonafideReleased.value": false, paymentReview: null, possessionWithdrawnAt: expect.any(Date) });
+    expect(db.resetPossession).toHaveBeenCalledWith(expect.objectContaining({ companyId, module: "possession", status: "approved" }), { $set: { status: "submitted", review: null }, $inc: { version: 1 } }, { returnDocument: "before" });
+    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Approval withdrawn", body: expect.stringContaining("Approved by mistake") }));
+    expect(db.notifyAdmins).toHaveBeenCalledWith(eventId, expect.objectContaining({ email: false, companyId }));
+  });
+  it("withdraws dependent exit release and revokes an approved exit pass", async () => {
+    const admin = actor("admin");
+    db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, organizerDues: { value: true }, exitReleased: { value: true } }));
+    db.exitPass.mockReturnValue(lean({ _id: recordId }));
+    await setClearance(admin, String(companyId), "organizerDues", false, "Dues pending");
+    expect(db.updateClearance.mock.calls[0][1].$set).toMatchObject({ "organizerDues.value": false, "exitReleased.value": false });
+    expect(db.revokeExit).toHaveBeenCalledWith(admin, String(recordId), "Dues pending");
+  });
+  it("can send a correction for a previously withdrawn payment but not for an approved one", async () => {
+    const admin = actor("admin");
+    db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, fullPayment: { value: true, at: new Date() } }));
+    await expect(setClearance(admin, String(companyId), "fullPayment", false, "", false, true)).rejects.toThrow(/previously withdrawn/);
+    db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, fullPayment: { value: false, at: new Date() } }));
+    await setClearance(admin, String(companyId), "fullPayment", false, "Correction", false, true);
+    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Approval withdrawn" }));
   });
 });

@@ -172,7 +172,11 @@ export async function stallAdminFieldsAction(companyId: string, _p: FormState, f
   );
 }
 export async function clearanceAction(companyId: string, field: ClearanceField, value: boolean, _p: FormState, fd: FormData) {
-  return act((a) => setClearance(a, companyId, field, value, s(fd, "note"), fd.get("notApplicable") === "on"), (label) => `${label}: ${value ? "recorded" : "withdrawn"}.`, [`/admin/exhibitors/${companyId}`, "/admin/payment-approvals", "/portal", "/department"]);
+  return act((a) => setClearance(a, companyId, field, value, s(fd, "note"), fd.get("notApplicable") === "on"), (label) => `${label}: ${value ? "recorded" : "withdrawn"}.`, [`/admin/exhibitors/${companyId}`, `/admin/exhibitors/${companyId}/possession`, "/admin", "/admin/exhibitors", "/admin/approvals", "/admin/payment-approvals", "/admin/passes", "/portal", "/portal/possession", "/portal/downloads", "/portal/passes", "/department"]);
+}
+
+export async function notifyPaymentWithdrawalAction(companyId: string, _p: FormState, fd: FormData) {
+  return act((a) => setClearance(a, companyId, "fullPayment", false, s(fd, "note"), false, true), "Payment withdrawal correction recorded and email queued for this exhibitor.", [`/admin/exhibitors/${companyId}`, `/admin/exhibitors/${companyId}/possession`, "/admin/exhibitors", "/admin/approvals", "/admin", "/portal", "/portal/downloads"]);
 }
 
 // ---------------------------------------------------------------------------

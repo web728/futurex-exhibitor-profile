@@ -72,7 +72,7 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
       </Card>
 
       <Card className="mb-6">
-        <CardHeader title="Payment Status" actions={<Badge tone={clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Approved" : clearance?.paymentReview?.status === "verified" ? "Awaiting final approval" : clearance?.paymentReview?.status === "requested" ? "Accounts verification pending" : "Payment not confirmed"}</Badge>}/>
+        <CardHeader title="Payment Status" actions={<Badge tone={clearance?.fullPayment?.value ? "ok" : "warn"}>{row.clearance.paymentLabel}</Badge>}/>
         <CardBody>
           {!clearance?.fullPayment?.value && !["requested", "verified"].includes(clearance?.paymentReview?.status ?? "") && <ActionForm action={requestPaymentAction} confirm="Have you completed your payment? Request verification from Accounts Team.">
             {clearance?.paymentReview?.status === "not_received" && <p className="text-sm text-bad">{clearance.paymentReview.note}</p>}
@@ -80,14 +80,21 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
             <SubmitButton>I Have Paid — Request Verification</SubmitButton>
           </ActionForm>}
           {clearance?.fullPayment?.value && <p className="text-sm">Your payment has been approved.</p>}
+          {row.clearance.paymentWithdrawn && <p className="text-sm text-bad">Your earlier payment approval was withdrawn. Please check the notification and request payment verification again if you have paid.</p>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Badge tone={row.clearance.possessionApproved ? "ok" : "warn"}>{row.clearance.possessionApproved ? "Possession approved" : "Possession pending"}</Badge>
+            <Badge tone={row.clearance.bonafide ? "ok" : "warn"}>{row.clearance.bonafide ? "Bonafide issued" : "Bonafide pending"}</Badge>
+            <Badge tone={row.clearance.exitReleased ? "ok" : "warn"}>{row.clearance.exitReleased ? "Exit released" : "Exit pending"}</Badge>
+            <Badge tone={row.clearance.allCleared ? "ok" : "warn"}>{row.clearance.allCleared ? "All clearances complete" : "Clearances pending"}</Badge>
+          </div>
         </CardBody>
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
-          <CardHeader title="Progress" />
+          <CardHeader title="Forms & Profile Completion" />
           <CardBody className="space-y-2">
-            <Progress value={row.progress} label="Overall completion" />
+            <Progress value={row.progress} label="Form and profile completion" />
             <p className="text-sm text-steel">
               {row.doneCount} of {row.applicableCount} forms complete
               {row.overdueCount ? <span className="font-semibold text-bad"> · {row.overdueCount} overdue</span> : null}
