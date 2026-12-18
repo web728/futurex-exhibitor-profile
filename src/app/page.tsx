@@ -1,6 +1,6 @@
 
 import { redirect } from "next/navigation";
-import { getSession } from "@/server/session";
+import { getSession, isDepartment } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export default async function Home() {
   const destination =
     session.actor.role === "exhibitor"
       ? "/portal"
-      : "/admin";
+      : isDepartment(session.actor.role) ? "/department" : "/admin";
 
   redirect(destination);
 }

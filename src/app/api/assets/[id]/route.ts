@@ -18,4 +18,4 @@ export const GET = routeHandler<{ params: Promise<{ id: string }> }>(async (req,
   if (signed) return NextResponse.redirect(signed, { status: 302, headers: { "Cache-Control": "no-store" } });
   const stream = await storage.getStream(asset.storageKey);
   return fileResponse(Readable.toWeb(stream) as ReadableStream, { filename: asset.originalName, contentType: asset.mime, inline, length: asset.size });
-});
+}, { allowDepartment: true });

@@ -68,6 +68,11 @@ export async function notifyAdmins(eventId: string | Types.ObjectId, p: NotifyPa
   await deliver(new Types.ObjectId(String(eventId)), admins, p);
 }
 
+export async function notifyDepartment(eventId: string | Types.ObjectId, role: "technical" | "accounts", p: NotifyPayload) {
+  const users = await User.find({ role, status: "active" }, { email: 1, status: 1 }).lean<UserDoc[]>();
+  await deliver(new Types.ObjectId(String(eventId)), users, p);
+}
+
 export async function notifyCompany(eventId: string | Types.ObjectId, companyId: string | Types.ObjectId, p: NotifyPayload) {
   const evId = new Types.ObjectId(String(eventId));
   const members = await Membership.find({ eventId: evId, companyId: new Types.ObjectId(String(companyId)) }, { userId: 1 }).lean();

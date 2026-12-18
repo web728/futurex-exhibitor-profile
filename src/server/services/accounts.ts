@@ -663,7 +663,7 @@ export async function commitImport(actor: Actor, rows: ImportRow[], sendInvite =
 // Admin users & destructive actions (super admin)
 // ---------------------------------------------------------------------------
 
-export async function createAdmin(actor: Actor, input: { email: string; name: string; role: "admin" | "super_admin" }) {
+export async function createAdmin(actor: Actor, input: { email: string; name: string; role: "admin" | "super_admin" | "technical" | "accounts" }) {
   assertSuperAdmin(actor);
   const email = normalizeEmail(input.email);
   if (!isEmail(email)) throw invalid([{ path: "email", message: "Enter a valid email." }]);
@@ -709,14 +709,19 @@ export async function revokeSessions(actor: Actor, userId: string) {
   await audit(actor, "account.sessions_revoked", { type: "user", id: user._id });
 }
 
-export async function setAdminRole(actor: Actor, userId: string, role: "admin" | "super_admin") {
+export async function setAdminRole(actor: Actor, userId: string, role: "admin" | "super_admin" | "technical" | "accounts") {
   assertSuperAdmin(actor);
   if (userId === actor.userId) throw badRequest("You cannot change your own role.");
   const user = await User.findById(oid(userId)).lean<UserDoc>();
   if (!user || user.role === "exhibitor") throw notFound();
-  if (role === "admin" && user.role === "super_admin") {
+  if (role !== "super_admin" && user.role === "super_admin") {
     const others = await User.countDocuments({ role: "super_admin", status: "active", _id: { $ne: user._id } });
     if (others === 0) throw badRequest("At least one active super admin is required.");
+  }
+  if (role === "admin" && user.role !== "admin" && user.status !== "deactivated") {
+    const cfg = await getConfig(actor.eventId);
+    const count = await User.countDocuments({ role: "admin", status: { $ne: "deactivated" } });
+    if (count >= cfg.maxLimitedAdmins) throw badRequest("Limited Admin capacity reached.");
   }
   await User.updateOne({ _id: user._id }, { $set: { role }, $inc: { sessionVersion: 1 } });
   await audit(actor, "admin.role_changed", { type: "user", id: user._id }, { from: user.role, to: role });

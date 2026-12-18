@@ -1,3 +1,4 @@
+import { verifyPayment } from "@/server/services/department";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeAdmin, makeExhibitor, setupEvent } from "../support/factory";
 import type { Actor } from "@/server/actor";
@@ -22,6 +23,7 @@ describe("official documents and approval email attachments", () => {
     const form = await getModuleView(e, "possession");
     await saveDraft(e, "possession", { representativeName: "S. Rao", designation: "Site lead", phone: "+91 90000 11111", email: "" }, form.version);
     await submitModule(e, "possession", (await getModuleView(e, "possession")).version);
+    await verifyPayment(await makeAdmin("accounts"), e.companyId!, "verified", "");
     await setClearance(admin, e.companyId!, "fullPayment", true);
     await reviewModule(admin, "possession", e.companyId!, "approved", 1, "");
     await setClearance(admin, e.companyId!, "bonafideReleased", true);
@@ -49,6 +51,7 @@ describe("official documents and approval email attachments", () => {
 
   it("blocks a queued attachment after the certificate is withdrawn or recipient changes", async () => {
     const e = await makeExhibitor(admin);
+    await verifyPayment(await makeAdmin("accounts"), e.companyId!, "verified", "");
     await setClearance(admin, e.companyId!, "fullPayment", true);
     await setClearance(admin, e.companyId!, "bonafideReleased", true);
     const msg = await Outbox.findOne({ to: e.email, documentKind: "bonafide" }).lean();

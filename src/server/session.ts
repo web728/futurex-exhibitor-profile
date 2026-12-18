@@ -7,7 +7,9 @@ import { connectDb } from "@/server/db";
 import { Company, Membership, User, type UserDoc } from "@/server/models";
 import { getCurrentEvent } from "@/server/services/event";
 import { unauthenticated, forbidden } from "@/server/errors";
-import type { Actor } from "@/server/actor";
+import { isAdmin, type Actor } from "@/server/actor";
+
+export function isDepartment(role: Actor["role"]) { return role === "technical" || role === "accounts"; }
 import { withVerifyReturn } from "@/lib/verify-return";
 
 export interface SessionInfo {
@@ -45,10 +47,11 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
 });
 
 /** For Server Actions / route handlers: throws instead of redirecting. */
-export async function requireActor(opts: { allowPasswordChange?: boolean } = {}): Promise<Actor> {
+export async function requireActor(opts: { allowPasswordChange?: boolean; allowDepartment?: boolean } = {}): Promise<Actor> {
   const s = await getSession();
   if (!s) throw unauthenticated();
   if (s.mustChangePassword && !opts.allowPasswordChange) throw forbidden("Change your temporary password first.");
+  if (isDepartment(s.actor.role) && !opts.allowDepartment && !opts.allowPasswordChange) throw forbidden();
   return s.actor;
 }
 
@@ -56,7 +59,7 @@ export async function requireExhibitorPage(): Promise<Actor> {
   const s = await getSession();
   if (!s) redirect("/login");
   if (s.mustChangePassword) redirect("/account/password");
-  if (s.actor.role !== "exhibitor") redirect("/admin");
+  if (s.actor.role !== "exhibitor") redirect(isDepartment(s.actor.role) ? "/department" : "/admin");
   return s.actor;
 }
 
@@ -64,7 +67,15 @@ export async function requireAdminPage(opts: { superOnly?: boolean; returnTo?: s
   const s = await getSession();
   if (!s) redirect(withVerifyReturn("/login", opts.returnTo));
   if (s.mustChangePassword) redirect(withVerifyReturn("/account/password", opts.returnTo));
-  if (s.actor.role === "exhibitor") redirect("/portal");
+  if (!isAdmin(s.actor)) redirect(isDepartment(s.actor.role) ? "/department" : "/portal");
   if (opts.superOnly && s.actor.role !== "super_admin") redirect("/admin?denied=1");
+  return s.actor;
+}
+
+export async function requireDepartmentPage(): Promise<Actor> {
+  const s = await getSession();
+  if (!s) redirect("/login");
+  if (s.mustChangePassword) redirect("/account/password");
+  if (!isDepartment(s.actor.role)) redirect(s.actor.role === "exhibitor" ? "/portal" : "/admin");
   return s.actor;
 }

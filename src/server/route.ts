@@ -20,7 +20,7 @@ export function routeHandler<Ctx>(
     actor: Actor,
     ctx: Ctx,
   ) => Promise<Response>,
-  opts: { sameOrigin?: boolean } = {},
+  opts: { sameOrigin?: boolean; allowDepartment?: boolean } = {},
 ) {
   return async (
     req: Request,
@@ -33,7 +33,7 @@ export function routeHandler<Ctx>(
 
       await connectDb();
 
-      const actor = await requireActor();
+      const actor = await requireActor({ allowDepartment: opts.allowDepartment });
 
       return await fn(req, actor, ctx);
     } catch (err) {

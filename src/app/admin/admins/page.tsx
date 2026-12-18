@@ -4,7 +4,6 @@ import type { Metadata } from "next";
 import {
   UserPlus,
   Mail,
-  ShieldCheck,
   LogOut,
   UserCheck,
   UserX,
@@ -62,7 +61,7 @@ export default async function AdminsPage() {
   const [admins, cfg] = await Promise.all([
     User.find({
       role: {
-        $in: ["admin", "super_admin"],
+        $in: ["admin", "super_admin", "technical", "accounts"],
       },
     })
       .select(
@@ -109,7 +108,7 @@ export default async function AdminsPage() {
           =============================================== */}
 
       <PageHeader
-        title="Admin Team"
+        title="Admin & Department Team"
         description="Manage organizer accounts, administrative permissions and account access."
       />
 
@@ -323,7 +322,7 @@ export default async function AdminsPage() {
                         >
                           {isSuperAdmin
                             ? "Super Admin"
-                            : "Limited Admin"}
+                            : admin.role === "technical" ? "Technical Team" : admin.role === "accounts" ? "Accounts Team" : "Limited Admin"}
                         </Badge>
                       </Td>
 
@@ -387,37 +386,15 @@ export default async function AdminsPage() {
 
                         
 {/* Change role */}
-<ActionForm
-  action={setAdminRoleAction.bind(
-    null,
-    id,
-    isSuperAdmin ? "admin" : "super_admin",
-  )}
-  className="min-w-0"
-  confirm={
-    isSuperAdmin
-      ? "Change this account to Limited Admin?"
-      : "Change this account to Super Admin?"
-  }
->
-  <SubmitButton
-    size="sm"
-    variant="outline"
-    className="h-auto min-h-9 w-full justify-start gap-1.5 whitespace-normal px-2 py-2 text-left text-xs leading-snug"
-  >
-    <ShieldCheck
-      className="size-3.5 shrink-0"
-      aria-hidden="true"
-    />
-
-    <span className="min-w-0">
-      {isSuperAdmin
-        ? "Set Limited Admin"
-        : "Set Super Admin"}
-    </span>
-  </SubmitButton>
+<ActionForm action={setAdminRoleAction.bind(null, id)} confirm="Change this account's access level? Existing sessions will be signed out.">
+  <Select name="role" aria-label="New role" defaultValue={admin.role}>
+    <option value="admin">Limited Admin</option>
+    <option value="super_admin">Super Admin</option>
+    <option value="technical">Technical Team</option>
+    <option value="accounts">Accounts Team</option>
+  </Select>
+  <SubmitButton size="sm" variant="outline">Update Role</SubmitButton>
 </ActionForm>
-
 
                             {/* Revoke sessions */}
                             <ActionForm
@@ -578,9 +555,9 @@ export default async function AdminsPage() {
                 </Field>
 
                 <Field
-                  label="Administrative Role"
+                  label="Team Role"
                   htmlFor="admin-role"
-                  hint="Choose the appropriate access level for this administrator."
+                  hint="Choose the access level for this team member."
                 >
                   <Select
                     id="admin-role"
@@ -591,6 +568,8 @@ export default async function AdminsPage() {
                       Limited Admin
                     </option>
 
+                    <option value="technical">Technical Team</option>
+                    <option value="accounts">Accounts Team</option>
                     <option value="super_admin">
                       Super Admin
                     </option>

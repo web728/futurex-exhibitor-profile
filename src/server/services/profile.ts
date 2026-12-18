@@ -156,7 +156,7 @@ async function flagStallChange(eventId: Types.ObjectId, companyId: Types.ObjectI
       const persons = ((s.submitted as { persons?: unknown[] } | null)?.persons ?? []).length;
       if (persons > cap) flags.push({ code: "over_badge_cap", message: `${persons} badges submitted but entitlement is now ${cap}.`, at: now, acknowledged: false });
     }
-    await ModuleSubmission.updateOne({ _id: s._id }, { $push: { flags: { $each: flags } } });
+    await ModuleSubmission.updateOne({ _id: s._id }, { $push: { flags: { $each: flags } }, ...(s.module === "design" ? { $set: { technicalReview: null, ...(s.status === "approved" ? { status: "submitted", review: null } : {}) }, $inc: { version: 1 } } : {}) });
   }
 }
 

@@ -1,3 +1,4 @@
+import { verifyDesign, verifyPayment, requestPaymentReview } from "@/server/services/department";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Company, CatalogueItem, EventConfig, ModuleSubmission, Notification, Revision, AuditEvent } from "@/server/models";
 import {
@@ -24,6 +25,7 @@ let admin: Actor;
 beforeAll(async () => {
   await setupEvent();
   admin = await makeAdmin("super_admin");
+  await EventConfig.updateOne({ eventId: admin.eventId }, { $set: { "deadlines.design": new Date(Date.now() + 86400000), "deadlines.catalogue": new Date(Date.now() + 86400000) } });
 });
 
 async function itemId(name: string) {
@@ -260,6 +262,10 @@ describe("bare design approval", () => {
 
     await expect(reviewModule(admin, "design", e.companyId!, "rejected", 1, "")).rejects.toThrow();
     await expect(reviewModule(admin, "design", e.companyId!, "approved", 2, "")).rejects.toMatchObject({ code: "conflict" });
+    await expect(reviewModule(admin, "design", e.companyId!, "approved", 1, "")).rejects.toThrow(/Technical Team/);
+    const tech = await makeAdmin("technical");
+    await expect(verifyDesign(admin, e.companyId!, 1, v.version, "approved", "")).rejects.toThrow();
+    await verifyDesign(tech, e.companyId!, 1, v.version, "approved", "");
     await reviewModule(admin, "design", e.companyId!, "approved", 1, "");
     v = await getModuleView(e, "design");
     expect(v.status).toBe("approved");
@@ -270,6 +276,7 @@ describe("bare design approval", () => {
     expect(v.status).toBe("submitted"); // approval reset
     expect(v.review).toBeNull();
     expect(v.revision).toBe(2);
+    await expect(reviewModule(admin, "design", e.companyId!, "approved", 2, "")).rejects.toThrow(/Technical Team/);
   });
 
   it("possession authorisation requires full payment and approved design for bare stalls", async () => {
@@ -277,6 +284,10 @@ describe("bare design approval", () => {
     await save(e, "possession", { representativeName: "S. Rao", designation: "Site lead", phone: "+91 90000 11111", email: "" });
     await submit(e, "possession");
     await expect(reviewModule(admin, "possession", e.companyId!, "approved", 1, "")).rejects.toThrow(/full payment/);
+    await expect(setClearance(admin, e.companyId!, "fullPayment", true)).rejects.toThrow(/Accounts Team/);
+    await requestPaymentReview(e);
+    const accountant = await makeAdmin("accounts");
+    await verifyPayment(accountant, e.companyId!, "verified", "");
     await setClearance(admin, e.companyId!, "fullPayment", true, "Bank transfer ref checked");
     await expect(reviewModule(admin, "possession", e.companyId!, "approved", 1, "")).rejects.toThrow(/design must be approved/);
   });

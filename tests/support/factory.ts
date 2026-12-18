@@ -13,7 +13,7 @@ export async function setupEvent() {
   return event;
 }
 
-export async function makeAdmin(role: Extract<Role, "admin" | "super_admin"> = "super_admin", password?: string): Promise<Actor> {
+export async function makeAdmin(role: Extract<Role, "admin" | "super_admin" | "accounts" | "technical"> = "super_admin", password?: string): Promise<Actor> {
   const ev = await setupEvent();
   const email = `${role}-${randomUUID().slice(0, 8)}@example.com`;
   const u = await User.create({ email, name: `Test ${role}`, role, status: "active", passwordHash: password ? await hashPassword(password) : null });

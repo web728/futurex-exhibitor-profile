@@ -285,7 +285,8 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           <CardHeader title="Clearances" description="Recorded by the organizers after verification." />
           <CardBody>
             <ul>
-              <ClearanceRow companyId={companyId} field="fullPayment" label="Full Payment Received" conf={clearance?.fullPayment} />
+              <li className="pb-3 text-sm"><Badge tone={clearance?.paymentReview?.status === "verified" || clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Payment finally approved" : clearance?.paymentReview?.status === "verified" ? "Verified by Accounts Team" : "Awaiting Accounts verification"}</Badge>{clearance?.paymentReview?.at && <p className="mt-2 text-xs text-steel">{clearance.paymentReview.byName} · {formatIST(clearance.paymentReview.at)}</p>}</li>
+              {(clearance?.fullPayment?.value || clearance?.paymentReview?.status === "verified") && <ClearanceRow companyId={companyId} field="fullPayment" label="Full Payment Received — Final Approval" conf={clearance?.fullPayment} />}
               <ClearanceRow companyId={companyId} field="bonafideReleased" label="Bonafide Exhibitor Certificate Released" conf={clearance?.bonafideReleased} />
               <ClearanceRow companyId={companyId} field="organizerDues" label="Organizer Dues Cleared" conf={clearance?.organizerDues} />
               <ClearanceRow

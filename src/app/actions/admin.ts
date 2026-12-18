@@ -127,10 +127,13 @@ export async function deleteCompanyAction(companyId: string, _p: FormState, fd: 
   redirect("/admin/exhibitors?deleted=1");
 }
 export async function createAdminAction(_p: FormState, fd: FormData) {
-  const role = s(fd, "role") === "super_admin" ? "super_admin" : "admin";
+  const role = s(fd, "role");
+  if (role !== "admin" && role !== "super_admin" && role !== "technical" && role !== "accounts") return { ok: false, error: "Choose a valid role." };
   return act((a) => createAdmin(a, { email: s(fd, "email"), name: s(fd, "name"), role }), "Admin invited.", ["/admin/admins"]);
 }
-export async function setAdminRoleAction(userId: string, role: "admin" | "super_admin", _p: FormState, _fd: FormData) {
+export async function setAdminRoleAction(userId: string, _p: FormState, fd: FormData) {
+  const role = s(fd, "role");
+  if (role !== "admin" && role !== "super_admin" && role !== "technical" && role !== "accounts") return { ok: false, error: "Choose a valid role." };
   return act((a) => setAdminRole(a, userId, role), "Role updated; the admin must sign in again.", ["/admin/admins"]);
 }
 
@@ -169,7 +172,7 @@ export async function stallAdminFieldsAction(companyId: string, _p: FormState, f
   );
 }
 export async function clearanceAction(companyId: string, field: ClearanceField, value: boolean, _p: FormState, fd: FormData) {
-  return act((a) => setClearance(a, companyId, field, value, s(fd, "note"), fd.get("notApplicable") === "on"), (label) => `${label}: ${value ? "recorded" : "withdrawn"}.`, [`/admin/exhibitors/${companyId}`]);
+  return act((a) => setClearance(a, companyId, field, value, s(fd, "note"), fd.get("notApplicable") === "on"), (label) => `${label}: ${value ? "recorded" : "withdrawn"}.`, [`/admin/exhibitors/${companyId}`, "/admin/payment-approvals", "/portal", "/department"]);
 }
 
 // ---------------------------------------------------------------------------

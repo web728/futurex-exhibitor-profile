@@ -3,6 +3,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { requireExhibitorPage } from "@/server/session";
+import { Clearance } from "@/server/models";
+import { requestPaymentAction } from "@/app/actions/department";
+import { ActionForm } from "@/components/action-form";
+import { SubmitButton } from "@/components/form-bits";
 import { oid } from "@/server/actor";
 import { buildCompanyRows } from "@/server/services/dashboard";
 import { getConfig, getCurrentEvent } from "@/server/services/event";
@@ -23,11 +27,12 @@ const DONE = ["submitted", "approved", "not_required"];
 export default async function PortalHome({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const actor = await requireExhibitorPage();
   const sp = await searchParams;
-  const [rows, config, event, notes] = await Promise.all([
+  const [rows, config, event, notes, clearance] = await Promise.all([
     buildCompanyRows(oid(actor.eventId), { _id: oid(actor.companyId!) }),
     getConfig(actor.eventId),
     getCurrentEvent(),
     listNotifications(actor.userId, 5),
+    Clearance.findOne({ eventId: oid(actor.eventId), companyId: oid(actor.companyId!) }, { fullPayment: 1, paymentReview: 1 }).lean(),
   ]);
   const row = rows[0];
   if (!row) return <Alert tone="bad">Company not found.</Alert>;
@@ -63,6 +68,18 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
       <Card className="mb-6">
         <CardBody>
           <ExhibitionFacts event={event} config={config} />
+        </CardBody>
+      </Card>
+
+      <Card className="mb-6">
+        <CardHeader title="Payment Status" actions={<Badge tone={clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Approved" : clearance?.paymentReview?.status === "verified" ? "Awaiting final approval" : clearance?.paymentReview?.status === "requested" ? "Accounts verification pending" : "Payment not confirmed"}</Badge>}/>
+        <CardBody>
+          {!clearance?.fullPayment?.value && !["requested", "verified"].includes(clearance?.paymentReview?.status ?? "") && <ActionForm action={requestPaymentAction} confirm="Have you completed your payment? Request verification from Accounts Team.">
+            {clearance?.paymentReview?.status === "not_received" && <p className="text-sm text-bad">{clearance.paymentReview.note}</p>}
+            <p className="text-sm text-steel">Already paid? Ask Accounts Team to verify your payment.</p>
+            <SubmitButton>I Have Paid — Request Verification</SubmitButton>
+          </ActionForm>}
+          {clearance?.fullPayment?.value && <p className="text-sm">Your payment has been approved.</p>}
         </CardBody>
       </Card>
 

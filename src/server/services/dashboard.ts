@@ -210,7 +210,7 @@ export async function approvalQueue(actor: Actor) {
   const companies = await Company.find({ _id: { $in: companyIds } }, { legalName: 1, displayName: 1, status: 1 }).lean();
   const names = new Map(companies.map((c) => [c._id.toString(), c.displayName || c.legalName]));
   return {
-    modules: pending.map((s) => ({ id: s._id.toString(), companyId: s.companyId.toString(), companyName: names.get(s.companyId.toString()) ?? "—", module: s.module, revision: s.revision, submittedAt: s.submittedAt, flags: s.flags.filter((f) => !f.acknowledged).length })),
+    modules: pending.map((s) => ({ id: s._id.toString(), companyId: s.companyId.toString(), companyName: names.get(s.companyId.toString()) ?? "—", module: s.module, technicalVerified: s.technicalReview?.decision === "approved" && s.technicalReview.revision === s.revision, revision: s.revision, submittedAt: s.submittedAt, flags: s.flags.filter((f) => !f.acknowledged).length })),
     passes: passes.map((p) => ({ id: p._id.toString(), companyId: p.companyId.toString(), companyName: names.get(p.companyId.toString()) ?? "—", type: p.type, passNumber: p.passNumber, version: p.version, submittedAt: p.submittedAt, warnings: (p.warnings ?? []).length })),
   };
 }

@@ -74,7 +74,7 @@ export const STATUS_LABELS: Record<SubmissionStatus | "locked" | "overdue" | "no
   pending_review: "Awaiting Approval",
 };
 
-export const ROLES = ["super_admin", "admin", "exhibitor"] as const;
+export const ROLES = ["super_admin", "admin", "exhibitor", "technical", "accounts"] as const;
 export type Role = (typeof ROLES)[number];
 
 export function isAdminRole(role: Role | string | undefined | null): boolean {

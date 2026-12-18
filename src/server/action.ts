@@ -8,10 +8,10 @@ import type { FieldError } from "@/lib/schemas";
 export type Result<T = unknown> = { ok: true; data: T; message?: string } | { ok: false; error: string; code?: string; fieldErrors?: FieldError[] };
 
 /** Wrap a Server Action body: authenticate, run, and turn errors into a safe serialisable result. */
-export async function run<T>(fn: (actor: Actor) => Promise<T>, opts: { allowPasswordChange?: boolean; message?: string } = {}): Promise<Result<T>> {
+export async function run<T>(fn: (actor: Actor) => Promise<T>, opts: { allowPasswordChange?: boolean; allowDepartment?: boolean; message?: string } = {}): Promise<Result<T>> {
   try {
     await connectDb();
-    const actor = await requireActor({ allowPasswordChange: opts.allowPasswordChange });
+    const actor = await requireActor({ allowPasswordChange: opts.allowPasswordChange, allowDepartment: opts.allowDepartment });
     const data = await fn(actor);
     return { ok: true, data, message: opts.message };
   } catch (err) {

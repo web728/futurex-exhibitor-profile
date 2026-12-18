@@ -7,6 +7,8 @@ import { Types } from "mongoose";
 import { requireAdminPage } from "@/server/session";
 import { loadModulePage } from "@/server/module-page-data";
 import { listApprovals } from "@/server/services/modules";
+import { ModuleSubmission } from "@/server/models";
+import { oid } from "@/server/actor";
 import { AppError } from "@/server/errors";
 
 import {
@@ -89,6 +91,8 @@ export default async function AdminModulePage({
   }
 
   const v = page.view;
+  const tech = moduleKey === "design" ? await ModuleSubmission.findOne({ eventId: oid(actor.eventId), companyId: oid(companyId), module: "design" }, { technicalReview: 1 }).lean() : null;
+  const technicallyVerified = tech?.technicalReview?.decision === "approved" && tech.technicalReview.revision === v.revision;
 
   const name =
     page.bundle.company.displayName ||
@@ -151,6 +155,7 @@ export default async function AdminModulePage({
             />
 
             <CardBody>
+              {moduleKey === "design" && <div className="mb-4 rounded border border-line p-3"><Badge tone={technicallyVerified || v.status === "approved" ? "ok" : "warn"}>{technicallyVerified ? "Technical Team verified" : v.status === "approved" ? "Previously approved" : "Awaiting Technical Team"}</Badge>{technicallyVerified && <p className="mt-2 text-sm">{tech?.technicalReview?.byName} · {formatIST(tech?.technicalReview?.at)}</p>}</div>}
               <ActionForm
                 action={reviewModuleAction.bind(
                   null,
@@ -176,7 +181,7 @@ export default async function AdminModulePage({
                         Choose…
                       </option>
 
-                      <option value="approved">
+                      <option value="approved" disabled={moduleKey === "design" && !technicallyVerified && v.status !== "approved"}>
                         Approve
                       </option>
 

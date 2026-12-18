@@ -68,6 +68,7 @@ export default async function AdminLayout({
       icon: "approvals",
       badge: pendingApprovals || null,
     },
+    { href: "/admin/payment-approvals", label: "Payment Approvals", icon: "approvals" },
     {
       href: "/admin/passes",
       label: "Passes",

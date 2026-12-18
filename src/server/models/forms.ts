@@ -32,6 +32,7 @@ export interface ModuleSubmissionDoc {
   submittedAt: Date | null;
   firstSubmittedAt: Date | null;
   review: ReviewDoc | null;
+  technicalReview?: ReviewDoc | null;
   flags: SubmissionFlag[];
   lastActorRole: Role | null;
   version: number;
@@ -62,6 +63,7 @@ const moduleSubmissionSchema = new Schema<ModuleSubmissionDoc>(
     submittedAt: { type: Date, default: null },
     firstSubmittedAt: { type: Date, default: null },
     review: { type: reviewSchema, default: null },
+    technicalReview: { type: reviewSchema, default: null },
     flags: { type: [flagSchema], default: [] },
     lastActorRole: { type: String, default: null },
     version: { type: Number, default: 0 },

@@ -38,7 +38,7 @@ import { currencyForCountry, selectedRate } from "@/lib/currency";
 import { badgeCap, computeFurnitureTotals, computePowerTotals, needsTechnicalReview } from "@/lib/calc";
 import { getConfig } from "./event";
 import { assertAssetsOwned } from "./assets";
-import { notifyAdmins, notifyCompany } from "./notify";
+import { notifyAdmins, notifyCompany, notifyDepartment } from "./notify";
 
 export type Applicability = "applicable" | "not_applicable" | "needs_stall";
 
@@ -141,6 +141,7 @@ export interface ModuleView<K extends ModuleKey = ModuleKey> {
   draftSavedAt: string | null;
   hasUnsubmittedChanges: boolean;
   requiresApproval: boolean;
+  technicalVerified?: boolean;
   review: { revision: number; decision: string; reason: string; byName: string; at: string } | null;
   flags: SubmissionFlag[];
   lock: { deadline: string | null; deadlinePassed: boolean; locked: boolean; unlockExpiresAt: string | null };
@@ -200,6 +201,7 @@ export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K
     totals: (sub?.totals as Record<string, unknown>) ?? null,
     revision: sub?.revision ?? 0,
     version: sub?.version ?? 0,
+    technicalVerified: module === "design" && sub?.technicalReview?.decision === "approved" && sub.technicalReview.revision === sub.revision,
     submittedAt: sub?.submittedAt?.toISOString() ?? null,
     draftSavedAt: sub?.draftSavedAt?.toISOString() ?? null,
     hasUnsubmittedChanges,
@@ -377,6 +379,7 @@ async function writeRevision(
         submittedAt: now,
         firstSubmittedAt: sub.firstSubmittedAt ?? now,
         review: null,
+        technicalReview: null,
         flags: [...keepFlags, ...prepared.flags],
         lastActorRole: actor.role,
         ...(action === "admin_edit" ? { draft: prepared.data } : {}),
@@ -434,12 +437,13 @@ export async function submitModule<K extends ModuleKey>(actor: Actor, module: K,
   await audit(actor, "module.submitted", { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision });
   const name = ctx.company.displayName || ctx.company.legalName;
   const needsApproval = requiresApproval(module, prepared.data);
+  if (module === "design") await notifyDepartment(ctx.eventId, "technical", { title: "Stall design ready for review", body: name + " submitted a stall design.", link: "/department", key: `technical-submitted:${sub._id}:${revision}` });
   await notifyAdmins(ctx.eventId, {
     title: revision > 1 ? `Revised: ${MODULE_LABELS[module]} – ${name}` : `${needsApproval ? "Approval needed" : "Submitted"}: ${MODULE_LABELS[module]} – ${name}`,
     body: revision > 1 ? `${name} submitted revision ${revision} of ${MODULE_LABELS[module]}.` : `${name} submitted ${MODULE_LABELS[module]}.`,
     link: `/admin/exhibitors/${ctx.companyId}/${MODULE_PATHS[module]}`,
     key: `module-submitted:${sub._id}:${revision}`,
-    email: revision > 1 || needsApproval,
+    email: module !== "design" && (revision > 1 || needsApproval),
   });
   return { revision, version };
 }
@@ -489,6 +493,7 @@ export async function adminEditModule<K extends ModuleKey>(actor: Actor, module:
   const prepared = await prepareSubmission(module, parsed.data, ctx, actor, { byAdmin: true, previousSubmitted: sub.submitted });
   const { revision, version } = await writeRevision(sub, ctx, actor, "admin_edit", prepared, "submitted", reason.trim());
   await audit(actor, "module.admin_edit", { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision, reason });
+  if (module === "design") await notifyDepartment(ctx.eventId, "technical", { title: "Revised stall design ready for review", body: (ctx.company.displayName || ctx.company.legalName) + " design updated by admin.", link: "/department", key: `technical-admin-edit:${sub._id}:${revision}` });
   await notifyCompany(ctx.eventId, ctx.companyId, {
     title: `${MODULE_LABELS[module]} updated by the organizer`,
     body: `The organizer edited your ${MODULE_LABELS[module]} (revision ${revision}). Reason: ${reason.trim()}`,
@@ -517,6 +522,7 @@ export async function reviewModule(
   if (!requiresApproval(module, sub.submitted)) throw badRequest("This submission does not need approval.");
   if (sub.revision !== revision) throw conflict("A newer revision was submitted. Review the latest revision.");
   if (decision !== "approved" && !reason.trim()) throw invalid([{ path: "reason", message: "Give a reason so the exhibitor knows what to change." }]);
+  if (module === "design" && decision === "approved" && sub.status !== "approved" && (sub.status !== "submitted" || sub.technicalReview?.decision !== "approved" || sub.technicalReview.revision !== revision)) throw badRequest("Technical Team must verify this stall design revision first.");
   if (module === "possession" && decision === "approved") {
     const clearance = await Clearance.findOne({ eventId: ctx.eventId, companyId: ctx.companyId }).lean<ClearanceDoc>();
     if (!clearance?.fullPayment?.value) throw badRequest("Confirm full payment before authorizing possession.");
@@ -532,7 +538,7 @@ export async function reviewModule(
   const res = await ModuleSubmission.updateOne(
     { _id: sub._id, version: sub.version, revision },
     {
-      $set: { status: decision, review: { revision, decision, reason: reason.trim(), by: oid(actor.userId), byName: actor.name, at: issuedAt } },
+      $set: { status: decision, ...(module === "design" && decision !== "approved" ? { technicalReview: null } : {}), review: { revision, decision, reason: reason.trim(), by: oid(actor.userId), byName: actor.name, at: issuedAt } },
       $inc: { version: 1 },
     },
   );

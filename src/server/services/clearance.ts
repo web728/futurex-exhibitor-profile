@@ -1,8 +1,8 @@
 import { Types } from "mongoose";
-import { Clearance, Counter, Event, ModuleSubmission, type ClearanceDoc, type EventDoc } from "@/server/models";
+import { Clearance, Company, Counter, Event, ModuleSubmission, type ClearanceDoc, type EventDoc } from "@/server/models";
 import { assertAdmin, oid, type Actor } from "@/server/actor";
 import { audit } from "@/server/audit";
-import { badRequest } from "@/server/errors";
+import { badRequest, conflict, notFound } from "@/server/errors";
 import { notifyCompany } from "./notify";
 
 export type ClearanceField = "fullPayment" | "organizerDues" | "contractorDues" | "exitReleased" | "bonafideReleased";
@@ -23,10 +23,12 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
   assertAdmin(actor);
   const eventId = oid(actor.eventId);
   const cid = oid(companyId);
+  if (!(await Company.exists({ _id: cid, eventId, status: "active" }))) throw notFound();
   const current =
     (await Clearance.findOne({ eventId, companyId: cid }).lean<ClearanceDoc>()) ??
     ((await Clearance.create({ eventId, companyId: cid })).toObject() as ClearanceDoc);
 
+  if (value && field === "fullPayment" && !current.fullPayment?.value && current.paymentReview?.status !== "verified") throw badRequest("Accounts Team must verify payment first.");
   if (value && field === "exitReleased") {
     if (!current.organizerDues?.value) throw badRequest("Confirm organizer dues are cleared before releasing the exit pass.");
     if (!(current.contractorDues?.value || current.contractorDues?.notApplicable)) throw badRequest("Confirm contractor dues are cleared (or not applicable) before releasing the exit pass.");
@@ -47,9 +49,12 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
     [`${field}.note`]: note.slice(0, 500),
   };
   if (field === "contractorDues") set["contractorDues.notApplicable"] = notApplicable && !value ? true : notApplicable;
-  await Clearance.updateOne({ _id: current._id }, { $set: set, $inc: { version: 1 } });
+  if (!value && field === "fullPayment") set.paymentReview = null;
+  const updated = await Clearance.updateOne({ _id: current._id, version: current.version }, { $set: set, $inc: { version: 1 } });
+  if (!updated.matchedCount) throw conflict();
   await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable });
 
+  if (value && field === "fullPayment" && !current.fullPayment?.value) await notifyCompany(eventId, cid, { title: "Payment approved", body: "Your payment has been confirmed by the organizer.", link: "/portal", key: `payment-final:${cid}:${current.version}` });
   if (value && field === "exitReleased") {
     await notifyCompany(eventId, cid, { title: "Exit pass clearance confirmed", body: "Dues clearance is confirmed. If you have already submitted your exit pass, the organizer can now approve it. Otherwise, submit your details for approval.", link: "/portal/passes", key: `exit-released:${cid}:${now.getTime()}` });
   }

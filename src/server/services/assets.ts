@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { Types } from "mongoose";
-import { Asset, type AssetDoc } from "@/server/models";
+import { Asset, ModuleSubmission, Company, type AssetDoc } from "@/server/models";
 import { ASSET_RULES, type AssetKind } from "@/lib/constants";
 import { sanitizeFilename } from "@/lib/sanitize";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
@@ -83,6 +83,10 @@ export async function uploadAsset(actor: Actor, input: UploadInput): Promise<Ass
 export async function getAuthorizedAsset(actor: Actor, assetId: string): Promise<AssetDoc> {
   const asset = await Asset.findOne({ _id: oid(assetId), eventId: oid(actor.eventId), deletedAt: null }).lean<AssetDoc>();
   if (!asset) throw notFound();
+  if (actor.role === "technical" || actor.role === "accounts") {
+    if (actor.role === "technical" && asset.kind === "design_pdf" && asset.companyId && await Company.exists({ _id: asset.companyId, eventId: asset.eventId, status: "active" }) && await ModuleSubmission.exists({ eventId: asset.eventId, companyId: asset.companyId, module: "design", "submitted.designPdfAssetId": assetId })) return asset;
+    throw notFound();
+  }
   if (asset.kind === "catalogue_image") return asset; // furniture illustrations: any signed-in user
   if (isAdmin(actor)) return asset;
   if (!actor.companyId || !asset.companyId || asset.companyId.toString() !== actor.companyId) throw notFound(); // 404, not 403: no existence oracle
