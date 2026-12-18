@@ -45,7 +45,7 @@ export function ModuleChrome({ view, description, revisions, children, audience,
         {view.review && view.status !== "submitted" ? <Alert tone={view.review.decision === "approved" ? "ok" : view.review.decision === "rejected" ? "bad" : "warn"} title={`Revision ${view.review.revision} ${DECISION[view.review.decision] ?? view.review.decision} · ${formatIST(view.review.at)}`}>
           {view.review.reason ? <p className="whitespace-pre-line break-words text-sm leading-relaxed">{view.review.reason}</p> : null}
         </Alert> : null}
-        {awaitingApproval ? <Alert tone="info" title={view.module === "design" ? (view.technicalVerified ? "Technical verification complete — awaiting final admin approval." : "Awaiting Technical Team verification.") : `Revision ${view.revision} is awaiting approval.`} /> : null}
+        {awaitingApproval ? <Alert tone="info" title={view.module === "design" ? (view.technicalVerified ? "Technical verification complete — awaiting final admin approval." : "Awaiting organizer design approval.") : `Revision ${view.revision} is awaiting approval.`} /> : null}
         {view.hasUnsubmittedChanges ? <Alert tone={exhibitor ? "warn" : "info"} title={exhibitor ? "You have unsubmitted changes." : "The exhibitor has unsubmitted draft changes. The last submitted revision is shown below."} /> : null}
         {openFlags.length ? <Alert tone="warn" title={`Needs Attention (${openFlags.length})`}><ul className="list-disc space-y-1 pl-4 text-sm leading-relaxed">{openFlags.map((flag, index) => <li key={index} className="break-words">{flag.message}</li>)}</ul></Alert> : null}
       </div> : null}

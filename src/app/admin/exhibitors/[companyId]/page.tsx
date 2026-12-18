@@ -40,7 +40,7 @@ import type { Confirmation } from "@/server/models";
 export const metadata: Metadata = { title: "Exhibitor" };
 export const dynamic = "force-dynamic";
 
-function ClearanceRow({ companyId, field, label, conf, extra }: { companyId: string; field: ClearanceField; label: string; conf?: Confirmation & { notApplicable?: boolean }; extra?: React.ReactNode }) {
+function ClearanceRow({ companyId, field, label, conf, extra, confirm, approveLabel = "Confirm" }: { companyId: string; field: ClearanceField; label: string; conf?: Confirmation & { notApplicable?: boolean }; extra?: React.ReactNode; confirm?: string; approveLabel?: string }) {
   const on = !!conf?.value;
   return (
     <li className="grid min-w-0 gap-3 border-b border-line py-4 first:pt-0 last:border-b-0">
@@ -55,14 +55,14 @@ function ClearanceRow({ companyId, field, label, conf, extra }: { companyId: str
           </p>
         ) : null}
       </div>
-      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} className="flex min-w-0 flex-wrap items-center gap-2 space-y-0">
+      <ActionForm action={clearanceAction.bind(null, companyId, field, !on)} confirm={on ? undefined : confirm} className="flex min-w-0 flex-wrap items-center gap-2 space-y-0">
         <label className="sr-only" htmlFor={`${field}-note`}>
           Note
         </label>
         <Input id={`${field}-note`} name="note" placeholder="Note (e.g. receipt ref.)" className="h-10 min-w-0 flex-1 basis-48" />
         {extra}
         <SubmitButton size="sm" variant={on ? "outline" : "dark"} className="min-h-10 px-3">
-          {on ? "Withdraw" : "Confirm"}
+          {on ? "Withdraw" : approveLabel}
         </SubmitButton>
       </ActionForm>
     </li>
@@ -285,8 +285,8 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           <CardHeader title="Clearances" description="Recorded by the organizers after verification." />
           <CardBody>
             <ul>
-              <li className="pb-3 text-sm"><Badge tone={clearance?.paymentReview?.status === "verified" || clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Payment finally approved" : clearance?.paymentReview?.status === "verified" ? "Verified by Accounts Team" : "Awaiting Accounts verification"}</Badge>{clearance?.paymentReview?.at && <p className="mt-2 text-xs text-steel">{clearance.paymentReview.byName} · {formatIST(clearance.paymentReview.at)}</p>}</li>
-              {(clearance?.fullPayment?.value || clearance?.paymentReview?.status === "verified") && <ClearanceRow companyId={companyId} field="fullPayment" label="Full Payment Received — Final Approval" conf={clearance?.fullPayment} />}
+              <li className="pb-3 text-sm"><Badge tone={clearance?.paymentReview?.status === "verified" || clearance?.fullPayment?.value ? "ok" : "warn"}>{clearance?.fullPayment?.value ? "Payment finally approved" : clearance?.paymentReview?.status === "verified" ? "Verified by Accounts Team" : "Accounts verification pending"}</Badge>{clearance?.paymentReview?.at && <p className="mt-2 text-xs text-steel">{clearance.paymentReview.byName} · {formatIST(clearance.paymentReview.at)}</p>}</li>
+              <ClearanceRow companyId={companyId} field="fullPayment" label="Full Payment Received — Final Approval" conf={clearance?.fullPayment} approveLabel={clearance?.paymentReview?.status === "verified" ? "Final Approve Payment" : "Approve Payment Directly"} confirm="Have you confirmed full payment was received? This records final payment approval." />
               <ClearanceRow companyId={companyId} field="bonafideReleased" label="Bonafide Exhibitor Certificate Released" conf={clearance?.bonafideReleased} />
               <ClearanceRow companyId={companyId} field="organizerDues" label="Organizer Dues Cleared" conf={clearance?.organizerDues} />
               <ClearanceRow

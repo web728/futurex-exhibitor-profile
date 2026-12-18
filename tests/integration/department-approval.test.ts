@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Types } from "mongoose";
-import { Clearance, Notification, ModuleSubmission } from "@/server/models";
+import { AuditEvent, Clearance, Notification, ModuleSubmission } from "@/server/models";
 import { makeAdmin, makeExhibitor, setupEvent } from "../support/factory";
 import { requestPaymentReview, verifyPayment, verifyDesign, paymentQueue, designQueue } from "@/server/services/department";
 import { setClearance } from "@/server/services/clearance";
@@ -31,7 +31,6 @@ describe("department approval workflow", () => {
     await expect(verifyPayment(technical, e.companyId!, "verified", "")).rejects.toThrow();
     await expect(paymentQueue(technical)).rejects.toThrow();
     await expect(designQueue(accounts)).rejects.toThrow();
-    await expect(setClearance(admin, e.companyId!, "fullPayment", true)).rejects.toThrow(/Accounts Team/);
     await verifyPayment(accounts, e.companyId!, "not_received", "Payment not located.");
     await requestPaymentReview(e);
     await verifyPayment(accounts, e.companyId!, "verified", "");
@@ -41,6 +40,26 @@ describe("department approval workflow", () => {
     expect((await Clearance.findOne({ companyId: e.companyId }).lean())?.fullPayment.value).toBe(true);
     expect(await Clearance.exists({ companyId: other.companyId, "fullPayment.value": true })).toBeNull();
     await expect(verifyPayment({ ...accounts, eventId: new Types.ObjectId().toString() }, e.companyId!, "verified", "")).rejects.toThrow();
+  });
+
+  it.each(["admin", "super_admin"] as const)("allows %s to approve directly without a department review", async (role) => {
+    const reviewer = await makeAdmin(role);
+    const e = await makeExhibitor(admin, { scheme: "indoor_bare" });
+    await expect(reviewModule(reviewer, "design", e.companyId!, "approved", 1, "")).rejects.toThrow(/no submission/);
+    await setClearance(reviewer, e.companyId!, "fullPayment", true, "Payment received — checked directly");
+    const payment = await Clearance.findOne({ companyId: e.companyId }).lean();
+    expect(payment?.fullPayment).toMatchObject({ value: true, byName: reviewer.name });
+    expect(payment?.paymentReview?.status).not.toBe("verified");
+    await ModuleSubmission.create({ eventId: e.eventId, companyId: e.companyId!, module: "design", status: "submitted", revision: 1, version: 1, submitted: { heightFeet: "8" } });
+    await expect(reviewModule(reviewer, "design", e.companyId!, "approved", 2, "")).rejects.toMatchObject({ code: "conflict" });
+    await reviewModule(reviewer, "design", e.companyId!, "approved", 1, "Reviewed directly");
+    const design = await ModuleSubmission.findOne({ companyId: e.companyId, module: "design" }).lean();
+    expect(design?.status).toBe("approved");
+    expect(design?.review?.byName).toBe(reviewer.name);
+    expect(design?.technicalReview?.decision).not.toBe("approved");
+    expect(await AuditEvent.countDocuments({ companyId: e.companyId, "details.approvalPath": "direct_admin" })).toBe(2);
+    await expect(setClearance(e, e.companyId!, "fullPayment", true)).rejects.toThrow();
+    await expect(reviewModule(e, "design", e.companyId!, "approved", 1, "")).rejects.toThrow();
   });
 
   it("binds technical approval to the submitted revision and excludes shell exhibitors", async () => {

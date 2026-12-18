@@ -522,7 +522,9 @@ export async function reviewModule(
   if (!requiresApproval(module, sub.submitted)) throw badRequest("This submission does not need approval.");
   if (sub.revision !== revision) throw conflict("A newer revision was submitted. Review the latest revision.");
   if (decision !== "approved" && !reason.trim()) throw invalid([{ path: "reason", message: "Give a reason so the exhibitor knows what to change." }]);
-  if (module === "design" && decision === "approved" && sub.status !== "approved" && (sub.status !== "submitted" || sub.technicalReview?.decision !== "approved" || sub.technicalReview.revision !== revision)) throw badRequest("Technical Team must verify this stall design revision first.");
+  if (module === "design" && decision === "approved") assertApplicable(module, ctx.stall);
+  // Admin approval also serves as direct technical review when department staff are unavailable.
+  const directDesignApproval = module === "design" && decision === "approved" && sub.status !== "approved" && (sub.technicalReview?.decision !== "approved" || sub.technicalReview.revision !== revision);
   if (module === "possession" && decision === "approved") {
     const clearance = await Clearance.findOne({ eventId: ctx.eventId, companyId: ctx.companyId }).lean<ClearanceDoc>();
     if (!clearance?.fullPayment?.value) throw badRequest("Confirm full payment before authorizing possession.");
@@ -555,7 +557,7 @@ export async function reviewModule(
     actorId: oid(actor.userId),
     actorName: actor.name,
   });
-  await audit(actor, `module.${decision}`, { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision, reason });
+  await audit(actor, `module.${decision}`, { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision, reason, ...(directDesignApproval ? { approvalPath: "direct_admin" } : {}) });
   const label = decision === "approved" ? "approved" : decision === "rejected" ? "rejected" : "needs changes";
   await notifyCompany(ctx.eventId, ctx.companyId, {
     title: `${MODULE_LABELS[module]} ${label}`,

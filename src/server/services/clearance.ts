@@ -28,7 +28,8 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
     (await Clearance.findOne({ eventId, companyId: cid }).lean<ClearanceDoc>()) ??
     ((await Clearance.create({ eventId, companyId: cid })).toObject() as ClearanceDoc);
 
-  if (value && field === "fullPayment" && !current.fullPayment?.value && current.paymentReview?.status !== "verified") throw badRequest("Accounts Team must verify payment first.");
+  // Admins may independently confirm actual receipt when Accounts is unavailable.
+  const directPaymentApproval = value && field === "fullPayment" && !current.fullPayment?.value && current.paymentReview?.status !== "verified";
   if (value && field === "exitReleased") {
     if (!current.organizerDues?.value) throw badRequest("Confirm organizer dues are cleared before releasing the exit pass.");
     if (!(current.contractorDues?.value || current.contractorDues?.notApplicable)) throw badRequest("Confirm contractor dues are cleared (or not applicable) before releasing the exit pass.");
@@ -52,7 +53,7 @@ export async function setClearance(actor: Actor, companyId: string, field: Clear
   if (!value && field === "fullPayment") set.paymentReview = null;
   const updated = await Clearance.updateOne({ _id: current._id, version: current.version }, { $set: set, $inc: { version: 1 } });
   if (!updated.matchedCount) throw conflict();
-  await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable });
+  await audit(actor, `clearance.${field}.${value ? "set" : "unset"}`, { type: "clearance", id: current._id, companyId: cid }, { note, notApplicable, ...(directPaymentApproval ? { approvalPath: "direct_admin" } : {}) });
 
   if (value && field === "fullPayment" && !current.fullPayment?.value) await notifyCompany(eventId, cid, { title: "Payment approved", body: "Your payment has been confirmed by the organizer.", link: "/portal", key: `payment-final:${cid}:${current.version}` });
   if (value && field === "exitReleased") {

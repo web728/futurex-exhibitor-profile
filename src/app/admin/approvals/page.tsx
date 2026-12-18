@@ -271,7 +271,7 @@ export default async function ApprovalsPage() {
                         <span className="text-sm leading-relaxed text-ink-2">
                           {MODULE_LABELS[m.module]}
                         </span>
-                        {m.module === "design" && <div className="mt-1"><Badge tone={m.technicalVerified ? "ok" : "warn"}>{m.technicalVerified ? "Technical verified" : "Awaiting Technical"}</Badge></div>}
+                        {m.module === "design" && <div className="mt-1"><Badge tone={m.technicalVerified ? "ok" : "warn"}>{m.technicalVerified ? "Technical verified" : "Technical pending — admin can approve"}</Badge></div>}
                       </Td>
 
                       {/* Revision */}

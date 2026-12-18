@@ -1,0 +1,87 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Types } from "mongoose";
+import type { Actor } from "@/server/actor";
+
+const db = vi.hoisted(() => ({
+  company: vi.fn(), exists: vi.fn(), stall: vi.fn(), clearance: vi.fn(), updateClearance: vi.fn(),
+  submission: vi.fn(), updateSubmission: vi.fn(), approval: vi.fn(), audit: vi.fn(), notify: vi.fn(),
+}));
+vi.mock("@/server/models", () => ({
+  Company: { findOne: db.company, exists: db.exists }, Stall: { findOne: db.stall },
+  Clearance: { findOne: db.clearance, updateOne: db.updateClearance },
+  ModuleSubmission: { findOne: db.submission, updateOne: db.updateSubmission },
+  Approval: { create: db.approval }, CatalogueItem: {}, FormUnlock: {}, Revision: {}, Counter: {}, Event: {},
+}));
+vi.mock("@/server/services/event", () => ({ getConfig: vi.fn().mockResolvedValue({}) }));
+vi.mock("@/server/services/assets", () => ({ assertAssetsOwned: vi.fn() }));
+vi.mock("@/server/audit", () => ({ audit: db.audit }));
+vi.mock("@/server/services/notify", () => ({ notifyCompany: db.notify, notifyAdmins: vi.fn(), notifyDepartment: vi.fn() }));
+
+import { setClearance } from "@/server/services/clearance";
+import { reviewModule } from "@/server/services/modules";
+
+const eventId = new Types.ObjectId();
+const companyId = new Types.ObjectId();
+const recordId = new Types.ObjectId();
+const actor = (role: Actor["role"]): Actor => ({
+  role, eventId: String(eventId), companyId: role === "exhibitor" ? String(companyId) : null,
+  userId: String(new Types.ObjectId()), name: role, email: role + "@example.test",
+});
+const lean = (value: unknown) => ({ lean: async () => value });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.exists.mockResolvedValue(true);
+  db.company.mockReturnValue(lean({ status: "active" }));
+  db.stall.mockReturnValue(lean({ scheme: "indoor_bare" }));
+  db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, fullPayment: { value: false } }));
+  db.submission.mockReturnValue(lean({ _id: recordId, version: 2, revision: 1, submitted: { heightFeet: "8" }, status: "submitted" }));
+  db.updateClearance.mockResolvedValue({ matchedCount: 1 });
+  db.updateSubmission.mockResolvedValue({ matchedCount: 1 });
+});
+
+describe("direct admin approvals", () => {
+  it.each(["admin", "super_admin"] as const)("%s can independently approve payment and a submitted design", async (role) => {
+    const admin = actor(role);
+    await setClearance(admin, String(companyId), "fullPayment", true);
+    expect(db.updateClearance).toHaveBeenCalledWith({ _id: recordId, version: 2 }, expect.objectContaining({
+      $set: expect.objectContaining({ "fullPayment.value": true, "fullPayment.byName": role }),
+    }));
+    expect(db.updateClearance.mock.calls[0][1].$set.paymentReview).toBeUndefined();
+    expect(db.audit).toHaveBeenCalledWith(admin, "clearance.fullPayment.set", expect.anything(), expect.objectContaining({ approvalPath: "direct_admin" }));
+    await reviewModule(admin, "design", String(companyId), "approved", 1, "");
+    expect(db.updateSubmission).toHaveBeenCalledWith({ _id: recordId, version: 2, revision: 1 }, expect.objectContaining({
+      $set: expect.objectContaining({ status: "approved", review: expect.objectContaining({ byName: role }) }),
+    }));
+    expect(db.updateSubmission.mock.calls[0][1].$set.technicalReview).toBeUndefined();
+    expect(db.audit).toHaveBeenCalledWith(admin, "module.approved", expect.anything(), expect.objectContaining({ approvalPath: "direct_admin" }));
+  });
+
+  it.each(["exhibitor", "accounts", "technical"] as const)("does not grant final approval privileges to %s", async (role) => {
+    await expect(setClearance(actor(role), String(companyId), "fullPayment", true)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(reviewModule(actor(role), "design", String(companyId), "approved", 1, "")).rejects.toMatchObject({ code: "forbidden" });
+    expect(db.updateClearance).not.toHaveBeenCalled();
+    expect(db.updateSubmission).not.toHaveBeenCalled();
+  });
+
+  it("still checks submission existence, applicability and revision before design approval", async () => {
+    const admin = actor("admin");
+    await expect(reviewModule(admin, "design", String(companyId), "approved", 2, "")).rejects.toMatchObject({ code: "conflict" });
+    db.stall.mockReturnValue(lean({ scheme: "indoor_shell" }));
+    await expect(reviewModule(admin, "design", String(companyId), "approved", 1, "")).rejects.toMatchObject({ code: "forbidden" });
+    db.submission.mockReturnValue(lean(null));
+    await expect(reviewModule(admin, "design", String(companyId), "approved", 1, "")).rejects.toThrow(/no submission/);
+    expect(db.updateSubmission).not.toHaveBeenCalled();
+  });
+
+  it("keeps the payment and design requirements for bare stall possession", async () => {
+    const admin = actor("admin");
+    await expect(reviewModule(admin, "possession", String(companyId), "approved", 1, "")).rejects.toThrow(/full payment/);
+    db.clearance.mockReturnValue(lean({ fullPayment: { value: true } }));
+    await expect(reviewModule(admin, "possession", String(companyId), "approved", 1, "")).rejects.toThrow(/design must be approved/);
+    expect(db.updateSubmission).not.toHaveBeenCalled();
+    db.submission.mockReturnValueOnce(lean({ _id: recordId, version: 2, revision: 1, submitted: { representativeName: "Test" }, status: "submitted" })).mockReturnValueOnce(lean({ status: "approved" }));
+    await reviewModule(admin, "possession", String(companyId), "approved", 1, "");
+    expect(db.updateSubmission).toHaveBeenCalled();
+  });
+});

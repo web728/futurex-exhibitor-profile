@@ -11,7 +11,7 @@ export default async function PaymentApprovalsPage() {
   const actor = await requireAdminPage();
   const rows = (await paymentQueue(actor)).filter(r => !r.clearance?.fullPayment?.value && r.clearance?.paymentReview);
   return <>
-    <PageHeader title="Payment Approvals" description="Give final approval after Accounts Team verifies full payment."/>
+    <PageHeader title="Payment Approvals" description="Approve payments verified by Accounts Team, or confirm full payment yourself if the team is unavailable."/>
     <div className="space-y-3">
       {rows.map(({company, clearance}) => {
         const review = clearance!.paymentReview!;
@@ -21,11 +21,11 @@ export default async function PaymentApprovalsPage() {
           <CardBody className="space-y-3">
             <p className="text-sm">{review.byName} · {formatIST(review.at)} {review.note}</p>
             <Link href={`/admin/exhibitors/${company._id}`} className="underline text-sm">Open exhibitor</Link>
-            {ready && <ActionForm action={clearanceAction.bind(null, String(company._id), "fullPayment", true)} confirm="Confirm final payment approval?"><SubmitButton>Final Approve Payment</SubmitButton></ActionForm>}
+            <ActionForm action={clearanceAction.bind(null, String(company._id), "fullPayment", true)} confirm={ready ? "Confirm final payment approval?" : "Have you independently confirmed full payment was received? This records final approval."}><SubmitButton>{ready ? "Final Approve Payment" : "Approve Payment Directly"}</SubmitButton></ActionForm>
           </CardBody>
         </Card>;
       })}
-      {!rows.length && <p>No pending payment approvals.</p>}
+      {!rows.length && <p>No pending payment requests. You can also approve payment directly from an exhibitor’s Clearances section.</p>}
     </div>
   </>;
 }

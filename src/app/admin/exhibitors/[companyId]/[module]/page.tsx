@@ -155,7 +155,7 @@ export default async function AdminModulePage({
             />
 
             <CardBody>
-              {moduleKey === "design" && <div className="mb-4 rounded border border-line p-3"><Badge tone={technicallyVerified || v.status === "approved" ? "ok" : "warn"}>{technicallyVerified ? "Technical Team verified" : v.status === "approved" ? "Previously approved" : "Awaiting Technical Team"}</Badge>{technicallyVerified && <p className="mt-2 text-sm">{tech?.technicalReview?.byName} · {formatIST(tech?.technicalReview?.at)}</p>}</div>}
+              {moduleKey === "design" && <div className="mb-4 rounded border border-line p-3"><Badge tone={technicallyVerified || v.status === "approved" ? "ok" : "warn"}>{technicallyVerified ? "Technical Team verified" : v.status === "approved" ? "Final approved" : "Technical verification pending"}</Badge>{technicallyVerified && <p className="mt-2 text-sm">{tech?.technicalReview?.byName} · {formatIST(tech?.technicalReview?.at)}</p>}{!technicallyVerified && v.status !== "approved" && <p className="mt-2 text-sm">You may review the submitted design and approve it directly if Technical Team is unavailable.</p>}</div>}
               <ActionForm
                 action={reviewModuleAction.bind(
                   null,
@@ -181,8 +181,8 @@ export default async function AdminModulePage({
                         Choose…
                       </option>
 
-                      <option value="approved" disabled={moduleKey === "design" && !technicallyVerified && v.status !== "approved"}>
-                        Approve
+                      <option value="approved">
+                        {moduleKey === "design" && !technicallyVerified && v.status !== "approved" ? "Approve directly (Admin)" : "Approve"}
                       </option>
 
                       <option value="changes_requested">
