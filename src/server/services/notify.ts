@@ -8,6 +8,8 @@ export interface NotifyPayload {
   body: string;
   /** App-relative link, e.g. /portal/furniture */
   link?: string;
+  /** Optional email button label. Defaults to "Open Exhibitor Portal". */
+  ctaLabel?: string;
   /** Unique key; repeated notifications with the same key are ignored (per user). */
   key: string;
   email?: boolean;
@@ -42,7 +44,13 @@ async function deliver(eventId: Types.ObjectId, users: Pick<UserDoc, "_id" | "em
       if (!(err && typeof err === "object" && "code" in err && (err as { code: number }).code === 11000)) throw err;
     }
     if (p.email !== false) {
-      const { text, html } = renderEmail({ heading: p.title, paragraphs: [p.body], cta: p.link ? { label: "Open in Portal", path: p.link } : undefined });
+      const { text, html } = renderEmail({
+        heading: p.title,
+        paragraphs: [p.body],
+        cta: p.link
+          ? { label: p.ctaLabel ?? "Open Exhibitor Portal", path: p.link }
+          : undefined,
+      });
       await enqueue({
         channel: "email",
         to: u.email,

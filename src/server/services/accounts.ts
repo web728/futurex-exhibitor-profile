@@ -159,7 +159,7 @@ export async function inspectInvite(raw: string): Promise<{ email: string; name:
 async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "role">, raw: string, eventId: string | null, processNow = true) {
   const portal = user.role === "exhibitor" ? "exhibitor portal" : "admin console";
   const { text, html } = renderEmail({
-    heading: "You're invited to Futurex Exhibitor Connect",
+  heading: "Your Exhibitor Portal Access – Odisha Mining Expo 2027",
     paragraphs: [
       `Hello ${user.name},`,
       `An account has been created for you on the ${portal} of the 5th Odisha Mining & Infrastructure International Expo 2027.`,
@@ -171,7 +171,7 @@ async function sendInviteEmail(user: Pick<UserDoc, "_id" | "email" | "name" | "r
   await enqueue({
     channel: "email",
     to: user.email,
-    subject: "Your Futurex Exhibitor Connect invitation",
+    subject: "Your Odisha Mining Expo 2027 Exhibitor Portal Access",
     text,
     html,
     template: "invite",
@@ -235,12 +235,14 @@ export async function resendExhibitorEmails(actor: Actor, companyIds: string[]) 
         result.invited++;
       } else {
         const { text, html } = renderEmail({
-          heading: "Complete your exhibitor forms",
-          paragraphs: [
-            `Hello ${user.name},`,
-            "Please sign in to Futurex Exhibitor Connect, review your current form deadlines and complete any outstanding forms.",
-            "Use your existing password. If you have forgotten it, use Forgot Password on the login page.",
-          ],
+         heading: "Action Required: Complete Your Exhibitor Forms",
+paragraphs: [
+  `Dear ${user.name},`,
+  "This is a reminder to complete your exhibitor forms for the 5th Odisha Mining & Infrastructure International Expo 2027.",
+  "Please log in to the Exhibitor Portal using your existing credentials, review your form requirements and deadlines, and submit any pending forms at the earliest.",
+  "You can continue using your existing password. If you have forgotten it, please use the Forgot Password option on the login page.",
+  "Thank you for your cooperation. We look forward to your participation in the exhibition.",
+],
           cta: { label: "Open Exhibitor Portal", path: "/login" },
         });
         await enqueue({
