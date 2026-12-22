@@ -16,7 +16,9 @@ export const POST = routeHandler(
   async (req, actor) => {
     const len = Number(req.headers.get("content-length") ?? "0");
     if (len > 105 * 1024 * 1024) throw badRequest("File too large.");
-    const fd = await req.formData();
+    let fd: FormData;
+    try { fd = await req.formData(); }
+    catch { throw badRequest("The upload request could not be read. Select the file again and retry."); }
     const kind = String(fd.get("kind") ?? "") as AssetKind;
     if (!(ASSET_KINDS as readonly string[]).includes(kind)) throw badRequest("Unknown upload type.");
     const file = fd.get("file");

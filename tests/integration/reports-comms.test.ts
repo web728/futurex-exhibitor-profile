@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
-import { AuthToken, Company, Outbox, Notification, CatalogueItem } from "@/server/models";
+import { AuthToken, Company, Outbox, Notification, CatalogueItem, Asset } from "@/server/models";
 import { generateReport } from "@/server/reports/render";
 import { REPORTS } from "@/server/reports/definitions";
 import { getModuleView, saveDraft, submitModule } from "@/server/services/modules";
 import { enqueue, processOutbox, retryOutboxMessage } from "@/server/messaging/outbox";
 import { AiSenseWhatsAppAdapter, type EmailAdapter } from "@/server/messaging/adapters";
-import { createExhibitorAccount } from "@/server/services/accounts";
+import { createExhibitorAccount, requestPasswordReset } from "@/server/services/accounts";
 import { sendAnnouncement } from "@/server/services/announcements";
 import { setCommsOptOut } from "@/server/services/profile";
 import { uploadAsset } from "@/server/services/assets";
@@ -119,6 +119,18 @@ describe("communications", () => {
     expect(await Outbox.countDocuments({ status: "sent" })).toBe(0);
   });
 
+  it("prioritizes a valid password reset over older bulk mail", async () => {
+    await processOutbox({ limit: 500 });
+    await enqueue({ channel: "email", to: "bulk-priority@example.com", text: "bulk", template: "announcement", idempotencyKey: "old-bulk-priority" });
+    await requestPasswordReset(a.email, "priority-test");
+    const sent: string[] = [];
+    const adapter: EmailAdapter = { name: "test", send: async (message) => { sent.push(message.idempotencyKey); return { status: "simulated", provider: "test", providerMessageId: "test-id" }; } };
+    await processOutbox({ email: adapter, limit: 1 });
+    expect(sent[0]).toMatch(/^reset:/);
+    expect((await Outbox.findOne({ idempotencyKey: "old-bulk-priority" }).lean())?.status).toBe("pending");
+    await processOutbox({ limit: 500 });
+  });
+
   it("AI Sense WhatsApp adapter is skipped with a reason (no invented endpoint)", async () => {
     await enqueue({ channel: "whatsapp", to: "+919000000000", text: "hi", template: "t", idempotencyKey: "wa-1" });
     await processOutbox({ whatsapp: new AiSenseWhatsAppAdapter() });
@@ -160,6 +172,14 @@ describe("communications", () => {
 });
 
 describe("uploads", () => {
+  it("accepts a small valid brochure and persists its attachment metadata", async () => {
+    const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(90 * 1024 - 9)]);
+    const asset = await uploadAsset(a, { kind: "brochure", filename: "brochure.pdf", data: pdf });
+    expect(asset.mime).toBe("application/pdf");
+    expect(asset.size).toBe(90 * 1024);
+    expect(await Asset.exists({ _id: asset._id, companyId: a.companyId, kind: "brochure" })).toBeTruthy();
+  });
+
   it("rejects spoofed types and oversize files; stores sanitized names under random keys", async () => {
     await expect(uploadAsset(a, { kind: "logo", filename: "logo.png", data: Buffer.from("%PDF-1.4 not an image") })).rejects.toThrow(/Invalid file type/);
     await expect(uploadAsset(a, { kind: "logo", filename: "x.png", data: Buffer.concat([pngBuffer(), Buffer.alloc(5 * 1024 * 1024)]) })).rejects.toThrow(/at most 5 MB/);

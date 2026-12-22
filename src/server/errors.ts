@@ -3,7 +3,7 @@ import type { FieldError } from "@/lib/schemas";
 export class AppError extends Error {
   constructor(
     message: string,
-    public readonly code: "forbidden" | "not_found" | "validation" | "conflict" | "locked" | "rate_limited" | "unauthenticated" | "bad_request",
+    public readonly code: "forbidden" | "not_found" | "validation" | "conflict" | "locked" | "rate_limited" | "unauthenticated" | "bad_request" | "unavailable",
     public readonly status: number,
     public readonly fieldErrors: FieldError[] = [],
   ) {

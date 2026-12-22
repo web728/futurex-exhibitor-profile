@@ -1,5 +1,6 @@
 
 import { Types } from "mongoose";
+import { isBackgroundOutboxRunning } from "./background";
 import { AuthToken, Outbox, User, Visitor, type OutboxDoc } from "@/server/models";
 import {
   emailAdapterFromEnv,
@@ -150,11 +151,13 @@ export async function processOutbox(
     email?: EmailAdapter;
     whatsapp?: WhatsAppAdapter;
     budgetMs?: number;
+    reuseSmtpConnection?: boolean;
   } = {},
 ): Promise<ProcessResult> {
-  const email = opts.email ?? emailAdapterFromEnv();
-  const whatsapp =
-    opts.whatsapp ?? whatsappAdapterFromEnv();
+  // Initialize only when a message of this channel is claimed. A bad SMTP
+  // configuration must not prevent unrelated channels from processing.
+  let email = opts.email;
+  let whatsapp = opts.whatsapp;
 
   const limit = opts.limit ?? 50;
   const deadline =
@@ -169,206 +172,214 @@ export async function processOutbox(
     retrying: 0,
   };
 
-  for (
-    let i = 0;
-    i < limit && Date.now() < deadline;
-    i++
-  ) {
-    const now = new Date();
+  try {
+    for (
+      let i = 0;
+      i < limit && Date.now() < deadline;
+      i++
+    ) {
+      const now = new Date();
 
-    const msg = await Outbox.findOneAndUpdate(
-      {
-        $or: [
-          {
-            status: "pending",
-            nextAttemptAt: { $lte: now },
-          },
-          {
+      const due = {
+          $or: [
+            {
+              status: "pending" as const,
+              nextAttemptAt: { $lte: now },
+            },
+            {
+              status: "processing" as const,
+              lockedUntil: { $lte: now },
+            },
+          ],
+        };
+      const claimMessage = (urgent: boolean) => Outbox.findOneAndUpdate(
+        urgent ? { ...due, channel: "email" as const, template: "reset" } : due,
+        {
+          $set: {
             status: "processing",
-            lockedUntil: { $lte: now },
-          },
-        ],
-      },
-      {
-        $set: {
-          status: "processing",
-          lockedUntil: new Date(
-            now.getTime() + LOCK_MS,
-          ),
-        },
-        $inc: { attempts: 1 },
-      },
-      {
-        sort: { nextAttemptAt: 1 },
-        returnDocument: "after",
-        lean: true,
-      },
-    ).lean<OutboxDoc>();
-
-    if (!msg) break;
-
-    result.processed++;
-
-    // A worker whose lease was reclaimed must not
-    // overwrite the new owner's result.
-    const claim = {
-      _id: msg._id,
-      status: "processing" as const,
-      attempts: msg.attempts,
-      lockedUntil: msg.lockedUntil,
-    };
-
-    try {
-      if (await unusableAuthLink(msg)) {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: "failed",
-            lastError:
-              msg.template === "visitor-external-access" ? "Visitor access was revoked or replaced. Queue fresh access from the verified roster." : "Account link expired, used or replaced. Request a fresh invitation or password reset.",
-            lockedUntil: null,
-          },
-        });
-
-        result.failed++;
-        continue;
-      }
-
-      if (msg.attempts > MAX_ATTEMPTS) {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: "failed",
-            lastError:
-              "Previous delivery attempts did not finish. Review before retrying.",
-            lockedUntil: null,
-          },
-        });
-
-        result.failed++;
-        continue;
-      }
-
-      const r =
-        msg.channel === "email"
-          ? await email.send({
-              to: msg.to,
-              subject: msg.subject,
-              text: msg.text,
-              html: msg.html,
-              attachments: msg.documentKind
-                ? await (await import("@/server/services/official-documents")).documentEmailAttachment(msg)
-                : undefined,
-              idempotencyKey: msg.idempotencyKey,
-            })
-          : await whatsapp.send({
-              to: msg.to,
-              text: msg.text,
-              idempotencyKey: msg.idempotencyKey,
-            });
-
-      if (r.status === "skipped") {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: "skipped",
-            provider: r.provider,
-            lastError: r.reason,
-            lockedUntil: null,
-          },
-        });
-
-        result.skipped++;
-      } else {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: r.status,
-            provider: r.provider,
-            providerMessageId: r.providerMessageId,
-            deliveredAt: new Date(),
-            lastError: "",
-            lockedUntil: null,
-          },
-        });
-
-        if (r.status === "sent") {
-          result.sent++;
-        } else {
-          result.simulated++;
-        }
-      }
-    } catch (err) {
-      const error = err as {
-        message?: string;
-        code?: string | number;
-        responseCode?: number;
-        response?:
-          | string
-          | { statusCode?: number };
-      } | null;
-
-      const statusCode =
-        error?.responseCode ??
-        (typeof error?.response === "object"
-          ? error.response?.statusCode
-          : undefined);
-
-      const details =
-        typeof error?.response === "string"
-          ? error.response
-          : error?.message || "delivery error";
-
-      // Do not persist account links or multiline
-      // message content in delivery error logs.
-      const message = [
-        error?.code,
-        statusCode,
-        details
-          .split(/\r?\n/)[0]
-          .replace(
-            /https?:\/\/\S+/gi,
-            "[url redacted]",
-          ),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .slice(0, 500);
-
-      console.error("[outbox] Delivery failed", {
-        channel: msg.channel,
-        messageId: String(msg._id),
-        template: msg.template,
-        attempt: msg.attempts,
-        code: error?.code,
-        statusCode,
-        error: message,
-      });
-
-      if (msg.attempts >= MAX_ATTEMPTS) {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: "failed",
-            lastError: message,
-            lockedUntil: null,
-          },
-        });
-
-        result.failed++;
-      } else {
-        await Outbox.updateOne(claim, {
-          $set: {
-            status: "pending",
-            lastError: message,
-            lockedUntil: null,
-            nextAttemptAt: new Date(
-              Date.now() + backoffMs(msg.attempts),
+            lockedUntil: new Date(
+              now.getTime() + LOCK_MS,
             ),
           },
+          $inc: { attempts: 1 },
+        },
+        {
+          sort: { nextAttemptAt: 1 },
+          returnDocument: "after",
+          lean: true,
+        },
+      ).lean<OutboxDoc>();
+
+      // Password reset links are time-sensitive. Every fifth claim remains FIFO
+      // to avoid starving ordinary notifications or bulk invitations.
+      const msg = ((i % 5 !== 4) ? await claimMessage(true) : null) ?? await claimMessage(false);
+      if (!msg) break;
+
+      result.processed++;
+
+      // A worker whose lease was reclaimed must not
+      // overwrite the new owner's result.
+      const claim = {
+        _id: msg._id,
+        status: "processing" as const,
+        attempts: msg.attempts,
+        lockedUntil: msg.lockedUntil,
+      };
+
+      try {
+        if (await unusableAuthLink(msg)) {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: "failed",
+              lastError:
+                msg.template === "visitor-external-access" ? "Visitor access was revoked or replaced. Queue fresh access from the verified roster." : "Account link expired, used or replaced. Request a fresh invitation or password reset.",
+              lockedUntil: null,
+            },
+          });
+
+          result.failed++;
+          continue;
+        }
+
+        if (msg.attempts > MAX_ATTEMPTS) {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: "failed",
+              lastError:
+                "Previous delivery attempts did not finish. Review before retrying.",
+              lockedUntil: null,
+            },
+          });
+
+          result.failed++;
+          continue;
+        }
+
+        const r =
+          msg.channel === "email"
+            ? await (email ??= emailAdapterFromEnv(process.env, opts.reuseSmtpConnection === true)).send({
+                to: msg.to,
+                subject: msg.subject,
+                text: msg.text,
+                html: msg.html,
+                attachments: msg.documentKind
+                  ? await (await import("@/server/services/official-documents")).documentEmailAttachment(msg)
+                  : undefined,
+                idempotencyKey: msg.idempotencyKey,
+              })
+            : await (whatsapp ??= whatsappAdapterFromEnv()).send({
+                to: msg.to,
+                text: msg.text,
+                idempotencyKey: msg.idempotencyKey,
+              });
+
+        if (r.status === "skipped") {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: "skipped",
+              provider: r.provider,
+              lastError: r.reason,
+              lockedUntil: null,
+            },
+          });
+
+          result.skipped++;
+        } else {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: r.status,
+              provider: r.provider,
+              providerMessageId: r.providerMessageId,
+              deliveredAt: new Date(),
+              lastError: "",
+              lockedUntil: null,
+            },
+          });
+
+          if (r.status === "sent") {
+            result.sent++;
+          } else {
+            result.simulated++;
+          }
+        }
+      } catch (err) {
+        const error = err as {
+          message?: string;
+          code?: string | number;
+          responseCode?: number;
+          response?:
+            | string
+            | { statusCode?: number };
+        } | null;
+
+        const statusCode =
+          error?.responseCode ??
+          (typeof error?.response === "object"
+            ? error.response?.statusCode
+            : undefined);
+
+        const details =
+          typeof error?.response === "string"
+            ? error.response
+            : error?.message || "delivery error";
+
+        // Do not persist account links or multiline
+        // message content in delivery error logs.
+        const message = [
+          error?.code,
+          statusCode,
+          details
+            .split(/\r?\n/)[0]
+            .replace(
+              /https?:\/\/\S+/gi,
+              "[url redacted]",
+            ),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .slice(0, 500);
+
+        console.error("[outbox] Delivery failed", {
+          channel: msg.channel,
+          messageId: String(msg._id),
+          template: msg.template,
+          attempt: msg.attempts,
+          code: error?.code,
+          statusCode,
+          error: message,
         });
 
-        result.retrying++;
+        if (msg.attempts >= MAX_ATTEMPTS) {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: "failed",
+              lastError: message,
+              lockedUntil: null,
+            },
+          });
+
+          result.failed++;
+        } else {
+          await Outbox.updateOne(claim, {
+            $set: {
+              status: "pending",
+              lastError: message,
+              lockedUntil: null,
+              nextAttemptAt: new Date(
+                Date.now() + backoffMs(msg.attempts),
+              ),
+            },
+          });
+
+          result.retrying++;
+        }
       }
     }
-  }
 
-  return result;
+    return result;
+  } finally {
+    if (!opts.email) email?.close?.();
+  }
 }
 
 /** Admin retry of failed/skipped messages. */
@@ -400,6 +411,7 @@ export async function retryOutboxMessage(
  * OUTBOX_INLINE=false, the durable worker handles delivery.
  */
 export async function kickOutbox() {
+  if (isBackgroundOutboxRunning()) return;
   if (process.env.OUTBOX_INLINE === "false") {
     return;
   }

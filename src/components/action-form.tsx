@@ -45,7 +45,7 @@ export function ActionForm({
     if (state?.ok) {
       if (formRef.current) delete formRef.current.dataset.syncDirty;
       if (resetOnSuccess) formRef.current?.reset();
-      publishPortalChange();
+      if (!state.redirectTo) publishPortalChange();
     }
   }, [state, resetOnSuccess]);
 

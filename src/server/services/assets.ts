@@ -4,7 +4,7 @@ import { Asset, ModuleSubmission, Company, type AssetDoc } from "@/server/models
 import { ASSET_RULES, type AssetKind } from "@/lib/constants";
 import { sanitizeFilename } from "@/lib/sanitize";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
-import { badRequest, forbidden, notFound } from "@/server/errors";
+import { AppError, badRequest, forbidden, notFound } from "@/server/errors";
 import { consumeRateLimit } from "@/server/security/rate-limit";
 import { getStorage } from "@/server/storage";
 import { audit } from "@/server/audit";
@@ -62,7 +62,16 @@ export async function uploadAsset(actor: Actor, input: UploadInput): Promise<Ass
   const eventId = oid(actor.eventId);
   const storageKey = `${eventId.toString()}/${companyId ? companyId.toString() : "catalogue"}/${input.kind}/${randomUUID()}.${EXT[mime]}`;
   const originalName = sanitizeFilename(input.filename, `${input.kind}.${EXT[mime]}`);
-  await getStorage().put(storageKey, input.data, mime);
+  try {
+    await getStorage().put(storageKey, input.data, mime);
+  } catch (error) {
+    const e = error as { name?: string; code?: string; $metadata?: { httpStatusCode?: number } };
+    console.error("[upload] storage write failed", {
+      kind: input.kind, size: input.data.length,
+      errorType: e?.name, code: e?.code, providerStatus: e?.$metadata?.httpStatusCode,
+    });
+    throw new AppError("File storage is temporarily unavailable. Your file was not attached. Please try again or contact the organizer.", "unavailable", 503);
+  }
   const doc = await Asset.create({
     eventId,
     companyId,

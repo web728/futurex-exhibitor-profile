@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { run } from "@/server/action";
 import type { FormState } from "@/components/form-bits";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/constants";
@@ -124,7 +123,7 @@ export async function deleteCompanyAction(companyId: string, _p: FormState, fd: 
   if (!r.ok) return r;
   revalidatePath("/admin/exhibitors");
   revalidatePath("/admin", "page");
-  redirect("/admin/exhibitors?deleted=1");
+  return { ...r, redirectTo: "/admin/exhibitors?deleted=1" };
 }
 export async function createAdminAction(_p: FormState, fd: FormData) {
   const role = s(fd, "role");

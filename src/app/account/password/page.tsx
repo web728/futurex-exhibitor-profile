@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import { AuthFrame } from "@/components/auth-frame";
+import { LogoutForm } from "@/components/logout-form";
 import { PasswordForm } from "@/components/password-form";
 import { Alert } from "@/components/ui";
 
@@ -124,7 +125,7 @@ export default async function ChangePasswordPage({ searchParams }: { searchParam
             </Link>
           ) : null}
 
-          <form
+          <LogoutForm
             action={logoutAction}
             className="min-w-0"
           >
@@ -144,7 +145,7 @@ export default async function ChangePasswordPage({ searchParams }: { searchParam
                 Sign Out
               </span>
             </button>
-          </form>
+          </LogoutForm>
         </div>
       </div>
     </AuthFrame>

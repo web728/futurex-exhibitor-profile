@@ -1,0 +1,61 @@
+# dependencies
+node_modules/
+
+# next
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# local data: database files, private uploads, simulated mail, backups
+.data/
+backups/
+
+# env
+.env
+.env.*
+.env.example
+
+# tests
+playwright-report/
+test-results/
+coverage/
+
+# Private historical reference files (contain sample exhibitor data, signatures and old bank details).
+# Keep them out of version control and out of any deployment artefact.
+/*.pdf
+/*.docx
+/5th mining.png
+/futurex.png
+/reference/
+
+# release artefacts
+/release/
+
+
+# Cloudflare build output
+.open-next/
+.wrangler/
+
+# Cloudflare local secrets
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Private local application data
+.data/
+
+# Local database backups
+backups/
+
+# Application build output
+.next/
+out/
+
+# Dependencies
+node_modules/   

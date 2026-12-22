@@ -20,6 +20,7 @@ export function uploadFile(kind: string, file: File, companyId: string | null, o
     if (companyId) fd.append("companyId", companyId);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/uploads");
+    xhr.timeout = 120_000;
     let last = -1;
     xhr.upload.onprogress = (e) => {
       if (!e.lengthComputable || !e.total) return;
@@ -32,7 +33,13 @@ export function uploadFile(kind: string, file: File, companyId: string | null, o
     xhr.onload = () => {
       let body: { asset?: AssetInfo; error?: string };
       try { body = JSON.parse(xhr.responseText); }
-      catch { reject(new Error(`Upload failed (${xhr.status}). Please try again.`)); return; }
+      catch {
+        const reason = xhr.status === 413 ? "File exceeds the hosting upload limit."
+          : xhr.status === 401 ? "Your session expired. Sign in again."
+          : xhr.status === 403 ? "Upload blocked. Refresh the portal and try again."
+          : `Upload failed (${xhr.status}). Please try again.`;
+        reject(new Error(reason)); return;
+      }
       if (xhr.status < 200 || xhr.status >= 300) {
         reject(new Error(body?.error || `Upload failed (${xhr.status})`));
         return;

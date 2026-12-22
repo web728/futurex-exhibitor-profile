@@ -49,6 +49,17 @@ export class LocalStorage implements StorageAdapter {
   }
 }
 
+/** Cloudflare R2 encrypts all objects at rest but rejects the S3 SSE-S3 header. */
+export function isR2Endpoint(endpoint?: string): boolean {
+  if (!endpoint) return false;
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === "https:" && url.hostname.endsWith(".r2.cloudflarestorage.com");
+  } catch {
+    return false;
+  }
+}
+
 export class S3Storage implements StorageAdapter {
   name = "s3" as const;
   private clientPromise: Promise<import("@aws-sdk/client-s3").S3Client> | null = null;
@@ -63,6 +74,10 @@ export class S3Storage implements StorageAdapter {
           region: this.opts.region,
           endpoint: this.opts.endpoint || undefined,
           forcePathStyle: this.opts.forcePathStyle,
+          ...(isR2Endpoint(this.opts.endpoint) ? {
+            requestChecksumCalculation: "WHEN_REQUIRED" as const,
+            responseChecksumValidation: "WHEN_REQUIRED" as const,
+          } : {}),
           credentials:
             this.opts.accessKeyId && this.opts.secretAccessKey ? { accessKeyId: this.opts.accessKeyId, secretAccessKey: this.opts.secretAccessKey } : undefined,
         }),
@@ -72,7 +87,7 @@ export class S3Storage implements StorageAdapter {
   async put(key: string, data: Buffer, contentType: string) {
     assertKey(key);
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
-    await (await this.client()).send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: data, ContentType: contentType, ServerSideEncryption: "AES256" }));
+    await (await this.client()).send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: data, ContentType: contentType, ...(isR2Endpoint(this.opts.endpoint) ? {} : { ServerSideEncryption: "AES256" as const }) }));
   }
   async getStream(key: string) {
     assertKey(key);

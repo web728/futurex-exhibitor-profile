@@ -407,7 +407,9 @@ export default async function CommunicationsPage({
       : "Configuration required";
 
   const emailDescription = smtpEnabled
-    ? "Real email delivery is configured through SMTP."
+    ? (process.env.OUTBOX_BACKGROUND_WORKER === "true"
+      ? "SMTP configured. The persistent Node.js queue worker is enabled; check the delivery log for actual acceptance."
+      : "SMTP configured. A scheduled queue drain or separate worker is required for pending messages and retries.")
     : localEmail
       ? "Messages are simulated. No real emails are sent."
       : "Check the configured email provider.";

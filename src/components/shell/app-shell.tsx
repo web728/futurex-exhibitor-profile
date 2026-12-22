@@ -7,6 +7,8 @@ import {
 } from "react";
 
 import Image from "next/image";
+import { LogoutForm } from "@/components/logout-form";
+import type { FormState } from "@/components/form-bits";
 import Link from "next/link";
 
 import { usePathname } from "next/navigation";
@@ -124,7 +126,7 @@ interface AppShellProps {
   nav: NavItem[];
   user: ShellUser;
   portalLabel: string;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<FormState>;
   children: ReactNode;
 }
 
@@ -133,7 +135,7 @@ interface SidebarProps {
   user: ShellUser;
   portalLabel: string;
   activeHref?: string;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<FormState>;
   mobile?: boolean;
   onNavigate?: () => void;
 }
@@ -496,7 +498,7 @@ function SidebarAccount({
   onNavigate,
 }: {
   user: ShellUser;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<FormState>;
   onNavigate?: () => void;
 }) {
   const displayName =
@@ -555,12 +557,12 @@ function SidebarAccount({
             </span>
           </Link>
 
-          <form
+          <LogoutForm
             action={signOut}
             className="min-w-0"
           >
             <SignOutButton />
-          </form>
+          </LogoutForm>
         </div>
       </div>
     </div>
@@ -743,7 +745,7 @@ function MobileHeader({
   user: ShellUser;
   portalLabel: string;
   activeHref?: string;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<FormState>;
   notification?: NavItem;
 }) {
   const [open, setOpen] = useState(false);

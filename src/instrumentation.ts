@@ -5,11 +5,12 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs" ||
-      process.env.SKIP_MIGRATIONS === "true" ||
       process.env.NEXT_PHASE === "phase-production-build" ||
       process.env.CF_REQUEST_DB === "true" ||
       (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") ||
       !process.env.MONGODB_URI) return;
+  const { startBackgroundOutbox } = await import("./server/messaging/background");
+  if (process.env.SKIP_MIGRATIONS === "true") { startBackgroundOutbox(); return; }
   try {
     const mongoose = (await import("mongoose")).default;
     const g = globalThis as { __mongooseConn?: Promise<typeof mongoose> };
@@ -25,5 +26,7 @@ export async function register() {
     await runMigrations((m) => console.log(m));
   } catch (err) {
     console.error("[migrate] startup migration failed:", err instanceof Error ? err.name : "UnknownError");
+  } finally {
+    startBackgroundOutbox();
   }
 }

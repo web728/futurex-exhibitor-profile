@@ -1,6 +1,7 @@
 
 "use client";
 
+import { useEffect } from "react";
 import { useFormStatus } from "react-dom";
 
 import {
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils";
 export type FormState = {
   ok: boolean;
   error?: string;
+  redirectTo?: string;
   message?: string;
   fieldErrors?: FieldError[];
 } | null;
@@ -85,7 +87,14 @@ export function FormMessage({
 }: {
   state: FormState;
 }) {
+  const destination = state?.ok ? state.redirectTo : undefined;
+  useEffect(() => {
+    if (destination && destination.startsWith("/") && !destination.startsWith("//") && !destination.includes("\\")) {
+      window.location.replace(destination);
+    }
+  }, [destination]);
   if (!state) return null;
+  if (destination) return <p role="status" className="text-sm text-steel">Done. Opening the next page…</p>;
 
   // Successful response
   if (state.ok) {

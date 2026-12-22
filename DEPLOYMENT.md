@@ -38,7 +38,7 @@ The app refuses to start in production without a strong `AUTH_SECRET`, or with i
 ## 4. MongoDB (Atlas)
 1. Create a cluster (region near India, e.g. Mumbai) with Cloud Backup enabled.
 2. Create a database user restricted to the application database; allow the app server's IP in Network Access.
-3. Use the SRV connection string as `MONGODB_URI`, e.g. `mongodb+srv://USER:PASSWORD@cluster.xxxxx.mongodb.net/futurex_exhibitor_connect?retryWrites=true&w=majority`.
+3. Use the SRV connection string as `MONGODB_URI`, e.g. `mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/futurex`.
 Indexes are created automatically on first start.
 
 ## 5. Storage

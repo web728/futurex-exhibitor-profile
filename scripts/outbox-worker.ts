@@ -9,7 +9,7 @@ import { arg, connect, disconnect, loadEnv } from "./lib/connect";
 import { processOutbox } from "../src/server/messaging/outbox";
 
 async function tick() {
-  const r = await processOutbox({ limit: 200 });
+  const r = await processOutbox({ limit: 200, reuseSmtpConnection: true });
   if (r.processed) console.log(`[outbox] ${new Date().toISOString()} processed=${r.processed} sent=${r.sent} simulated=${r.simulated} skipped=${r.skipped} retrying=${r.retrying} failed=${r.failed}`);
 }
 

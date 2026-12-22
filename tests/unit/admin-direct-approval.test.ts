@@ -29,7 +29,10 @@ const actor = (role: Actor["role"]): Actor => ({
   role, eventId: String(eventId), companyId: role === "exhibitor" ? String(companyId) : null,
   userId: String(new Types.ObjectId()), name: role, email: role + "@example.test",
 });
-const lean = (value: unknown) => ({ lean: async () => value });
+const lean = (value: unknown) => {
+  const query = { lean: async () => value, select: () => query };
+  return query;
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,7 +102,7 @@ describe("withdrawal correction", () => {
     const update = db.updateClearance.mock.calls[0][1].$set;
     expect(update).toMatchObject({ "fullPayment.value": false, "bonafideReleased.value": false, paymentReview: null, possessionWithdrawnAt: expect.any(Date) });
     expect(db.resetPossession).toHaveBeenCalledWith(expect.objectContaining({ companyId, module: "possession", status: "approved" }), { $set: { status: "submitted", review: null }, $inc: { version: 1 } }, { returnDocument: "before" });
-    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Approval withdrawn", body: expect.stringContaining("Approved by mistake") }));
+    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Exhibitor Payment Clearance Withdrawn", body: expect.stringContaining("Approved by mistake") }));
     expect(db.notifyAdmins).toHaveBeenCalledWith(eventId, expect.objectContaining({ email: false, companyId }));
   });
   it("withdraws dependent exit release and revokes an approved exit pass", async () => {
@@ -116,6 +119,6 @@ describe("withdrawal correction", () => {
     await expect(setClearance(admin, String(companyId), "fullPayment", false, "", false, true)).rejects.toThrow(/previously withdrawn/);
     db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, fullPayment: { value: false, at: new Date() } }));
     await setClearance(admin, String(companyId), "fullPayment", false, "Correction", false, true);
-    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Approval withdrawn" }));
+    expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Exhibitor Payment Clearance Withdrawn" }));
   });
 });

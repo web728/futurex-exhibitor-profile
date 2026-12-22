@@ -2,7 +2,6 @@
 
 import { AuthError, CredentialsSignin } from "next-auth";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { signIn, signOut } from "@/auth";
 import { connectDb } from "@/server/db";
 import { acceptInvite, changePassword, requestPasswordReset, resetPassword } from "@/server/services/accounts";
@@ -28,17 +27,18 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   if (!email || !password) return { ok: false, error: "Enter your email and password." };
   const redirectTo = safeVerifyReturn(formData.get("callbackUrl")) ?? "/";
   try {
-    await signIn("credentials", { email, password, redirectTo });
-    return { ok: true };
+    await signIn("credentials", { email, password, redirectTo, redirect: false });
+    return { ok: true, redirectTo };
   } catch (e) {
     if (e instanceof CredentialsSignin) return { ok: false, error: LOGIN_MESSAGES[e.code] ?? LOGIN_MESSAGES.invalid };
     if (e instanceof AuthError) return { ok: false, error: "Sign-in failed. Please try again." };
-    throw e; // NEXT_REDIRECT on success
+    throw e;
   }
 }
 
-export async function logoutAction() {
-  await signOut({ redirectTo: "/login" });
+export async function logoutAction(): Promise<FormState> {
+  await signOut({ redirectTo: "/login", redirect: false });
+  return { ok: true, redirectTo: "/login" };
 }
 
 export async function forgotPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -61,7 +61,7 @@ export async function resetPasswordAction(token: string, _prev: FormState, formD
   } catch (e) {
     return toActionError(e);
   }
-  redirect("/login?reset=1");
+  return { ok: true, redirectTo: "/login?reset=1" };
 }
 
 export async function acceptInviteAction(token: string, _prev: FormState, formData: FormData): Promise<FormState> {
@@ -75,12 +75,12 @@ export async function acceptInviteAction(token: string, _prev: FormState, formDa
     return toActionError(e);
   }
   try {
-    await signIn("credentials", { email, password, redirectTo: "/" });
+    await signIn("credentials", { email, password, redirectTo: "/", redirect: false });
   } catch (e) {
-    if (e instanceof AuthError) redirect("/login?activated=1");
+    if (e instanceof AuthError) return { ok: true, redirectTo: "/login?activated=1" };
     throw e;
   }
-  return { ok: true };
+  return { ok: true, redirectTo: "/" };
 }
 
 export async function changePasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -99,10 +99,10 @@ export async function changePasswordAction(_prev: FormState, formData: FormData)
   // Password change revokes all sessions (including this one); sign in again with the new password.
   const callbackUrl = safeVerifyReturn(formData.get("callbackUrl"));
   try {
-    await signIn("credentials", { email, password, redirectTo: callbackUrl ?? "/?pw=1" });
+    await signIn("credentials", { email, password, redirectTo: callbackUrl ?? "/?pw=1", redirect: false });
   } catch (e) {
-    if (e instanceof AuthError) redirect(withVerifyReturn("/login", callbackUrl));
+    if (e instanceof AuthError) return { ok: true, redirectTo: withVerifyReturn("/login", callbackUrl) };
     throw e;
   }
-  return { ok: true };
+  return { ok: true, redirectTo: callbackUrl ?? "/?pw=1" };
 }

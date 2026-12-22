@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import nodemailer, {
-  type Transporter,
+  type SendMailOptions,
 } from "nodemailer";
 
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
@@ -48,6 +48,7 @@ export type DeliveryResult =
 
 export interface EmailAdapter {
   name: string;
+  close?(): void;
 
   send(
     message: OutgoingEmail,
@@ -139,11 +140,15 @@ export class SmtpEmailAdapter
 {
   name = "smtp";
 
-  private readonly transporter:
-    Transporter<SMTPTransport.SentMessageInfo>;
+  private readonly transporter: {
+    sendMail(options: SendMailOptions): Promise<{ accepted?: unknown[]; messageId: string }>;
+    verify(): Promise<boolean>;
+    close(): void;
+  };
 
   constructor(
     private readonly config: SmtpConfig,
+    pooled = false,
   ) {
     const options: SMTPTransport.Options = {
       host: config.host,
@@ -172,7 +177,13 @@ export class SmtpEmailAdapter
     };
 
     this.transporter =
-      nodemailer.createTransport(options);
+      pooled
+        ? nodemailer.createTransport({ ...options, pool: true, maxConnections: 1, maxMessages: 50 })
+        : nodemailer.createTransport(options);
+  }
+
+  close() {
+    this.transporter.close();
   }
 
   /**
@@ -344,6 +355,7 @@ export class DisabledWhatsAppAdapter
 
 export function emailAdapterFromEnv(
   e: NodeJS.ProcessEnv = process.env,
+  pooled = false,
 ): EmailAdapter {
   if (e.NODE_ENV === "production" && !e.EMAIL_PROVIDER?.trim()) {
     throw new Error("EMAIL_PROVIDER must be configured explicitly in production.");
@@ -446,7 +458,7 @@ export function emailAdapterFromEnv(
       replyTo:
         e.EMAIL_REPLY_TO?.trim() ||
         undefined,
-    });
+    }, pooled);
   }
 
   if (provider !== "local") {
