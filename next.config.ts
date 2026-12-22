@@ -224,4 +224,6 @@ const nextConfig: NextConfig = {
 export default nextConfig;
 
 // Enable Cloudflare bindings during local development.
-initOpenNextCloudflareForDev();
+if (process.env.NODE_ENV === "development") {
+  initOpenNextCloudflareForDev();
+}
