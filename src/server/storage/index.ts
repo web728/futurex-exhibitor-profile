@@ -10,7 +10,7 @@ export interface StorageAdapter {
   getBuffer(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
   /** Short-lived private download URL, or null when the app must stream the file itself. */
-  signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds?: number): Promise<string | null>;
+  signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds?: number, inline?: boolean): Promise<string | null>;
 }
 
 const KEY_RE = /^[a-z0-9/_\-.]+$/i;
@@ -106,14 +106,14 @@ export class S3Storage implements StorageAdapter {
     const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
     await (await this.client()).send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
-  async signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds = 300) {
+  async signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds = 300, inline = false) {
     assertKey(key);
     const { GetObjectCommand } = await import("@aws-sdk/client-s3");
     const { getSignedUrl } = await import("@aws-sdk/s3-request-presigner");
     const { contentDisposition } = await import("@/lib/sanitize");
     return getSignedUrl(
       await this.client(),
-      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: contentDisposition(filename), ResponseContentType: contentType }),
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: contentDisposition(filename, inline), ResponseContentType: contentType }),
       { expiresIn: expiresSeconds },
     );
   }

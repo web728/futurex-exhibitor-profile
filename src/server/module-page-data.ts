@@ -44,11 +44,11 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
     const d = view.data as CatalogueData;
     const s = view.submitted as CatalogueData | null;
     const ids = [d.logoAssetId, d.brochureAssetId, d.videoAssetId, ...d.productPhotoAssetIds, s?.logoAssetId, s?.brochureAssetId, s?.videoAssetId, ...(s?.productPhotoAssetIds ?? [])];
-    extra.assets = Object.fromEntries(await assetSummaries(ids));
+    extra.assets = Object.fromEntries(await assetSummaries(actor, view.companyId, ids));
   }
   if (module === "design") {
     const d = view.data as DesignData;
-    extra.assets = Object.fromEntries(await assetSummaries([d.designPdfAssetId, (view.submitted as DesignData | null)?.designPdfAssetId]));
+    extra.assets = Object.fromEntries(await assetSummaries(actor, view.companyId, [d.designPdfAssetId, (view.submitted as DesignData | null)?.designPdfAssetId]));
     extra.terms = {
       version: config.terms.design.version,
       title: config.terms.design.title,

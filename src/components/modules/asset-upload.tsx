@@ -122,6 +122,7 @@ export function AssetUpload({ id, kind, accept, value, info, onChange, disabled,
         </div>
         {value || !disabled ? (
           <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-line pt-2.5">
+            {value ? <a href={`/api/assets/${value}?inline=1`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center rounded-[3px] border border-line bg-white px-2.5 py-2 text-xs font-semibold">View</a> : null}
             {value ? <a href={`/api/assets/${value}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-[3px] border border-line bg-white px-2.5 py-2 text-xs font-semibold no-underline transition-colors hover:bg-mist"><Download className="size-3.5 shrink-0" aria-hidden="true" /> Download</a> : null}
             {!disabled ? <>
               <input ref={inputRef} id={id} type="file" accept={accept} hidden disabled={busy} aria-labelledby={`${id}-label`} aria-describedby={`${id}-hint${message ? ` ${id}-error` : ""}`} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; void onFile(file); }} />

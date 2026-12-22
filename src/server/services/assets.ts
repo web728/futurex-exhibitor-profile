@@ -90,7 +90,7 @@ export async function uploadAsset(actor: Actor, input: UploadInput): Promise<Ass
 
 /** Authorise access to an asset. Exhibitors can only see their own company's files. */
 export async function getAuthorizedAsset(actor: Actor, assetId: string): Promise<AssetDoc> {
-  const asset = await Asset.findOne({ _id: oid(assetId), eventId: oid(actor.eventId), deletedAt: null }).lean<AssetDoc>();
+  const asset = await Asset.findOne({ _id: oid(assetId), eventId: oid(actor.eventId), deletedAt: null, scanStatus: { $ne: "infected" } }).lean<AssetDoc>();
   if (!asset) throw notFound();
   if (actor.role === "technical" || actor.role === "accounts") {
     if (actor.role === "technical" && asset.kind === "design_pdf" && asset.companyId && await Company.exists({ _id: asset.companyId, eventId: asset.eventId, status: "active" }) && await ModuleSubmission.exists({ eventId: asset.eventId, companyId: asset.companyId, module: "design", "submitted.designPdfAssetId": assetId })) return asset;
@@ -113,9 +113,10 @@ export async function assertAssetsOwned(eventId: Types.ObjectId, companyId: Type
   }
 }
 
-export async function assetSummaries(ids: (string | null | undefined)[]) {
+export async function assetSummaries(actor: Actor, companyId: string, ids: (string | null | undefined)[]) {
+  const scopedCompany = resolveCompanyId(actor, companyId);
   const valid = ids.filter((i): i is string => !!i && Types.ObjectId.isValid(i));
   if (!valid.length) return new Map<string, { id: string; name: string; size: number; mime: string; kind: AssetKind }>();
-  const docs = await Asset.find({ _id: { $in: valid.map((i) => new Types.ObjectId(i)) }, deletedAt: null }).lean<AssetDoc[]>();
+  const docs = await Asset.find({ _id: { $in: valid.map((i) => new Types.ObjectId(i)) }, eventId: oid(actor.eventId), companyId: scopedCompany, deletedAt: null, scanStatus: { $ne: "infected" } }, { originalName: 1, size: 1, mime: 1, kind: 1 }).lean<AssetDoc[]>();
   return new Map(docs.map((d) => [d._id.toString(), { id: d._id.toString(), name: d.originalName, size: d.size, mime: d.mime, kind: d.kind }]));
 }

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Types } from "mongoose";
+import { CompanyFiles } from "@/components/admin/company-files";
+import { listAdminCompanyAssets } from "@/server/services/admin-assets";
 import { requireAdminPage } from "@/server/session";
 import { getCompanyBundle } from "@/server/services/profile";
 import { buildCompanyRows } from "@/server/services/dashboard";
@@ -82,12 +84,13 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
     if (e instanceof AppError) notFound();
     throw e;
   }
-  const [rows, passes, unlocks, config, membership, audit] = await Promise.all([
+  const [rows, passes, unlocks, config, membership, assets, audit] = await Promise.all([
     buildCompanyRows(oid(actor.eventId), { _id: oid(companyId) }),
     getCompanyPasses(actor, companyId),
     listUnlocks(actor, companyId),
     getConfig(actor.eventId),
     Membership.findOne({ eventId: oid(actor.eventId), companyId: oid(companyId) }).lean(),
+    listAdminCompanyAssets(actor, companyId),
     AuditEvent.find({ eventId: oid(actor.eventId), companyId: oid(companyId) }).select("_id createdAt actorEmail action").sort({ createdAt: -1 }).limit(25).lean(),
   ]);
   const row = rows[0];
@@ -143,6 +146,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
           <Badge tone={row.clearance.exitReleased ? "ok" : "warn"}>{row.clearance.exitReleased ? "Exit released" : "Exit pending"}</Badge>
         </CardBody>
       </Card>}
+      <CompanyFiles files={assets.files} olderTruncated={assets.olderTruncated} />
       <Card>
         <CardHeader title="Forms & Profile Completion" description={row ? `${row.progress}% complete · ${row.doneCount}/${row.applicableCount} forms` : ""} />
         <CardBody className="p-0 sm:p-0">

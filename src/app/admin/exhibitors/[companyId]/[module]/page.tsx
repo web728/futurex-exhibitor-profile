@@ -4,6 +4,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Types } from "mongoose";
 
+import { CompanyFiles } from "@/components/admin/company-files";
+import { listAdminCompanyAssets } from "@/server/services/admin-assets";
 import { requireAdminPage } from "@/server/session";
 import { loadModulePage } from "@/server/module-page-data";
 import { listApprovals } from "@/server/services/modules";
@@ -91,6 +93,8 @@ export default async function AdminModulePage({
   }
 
   const v = page.view;
+  const files = ["catalogue", "design", "possession"].includes(moduleKey) ? await listAdminCompanyAssets(actor, companyId) : null;
+  const relevantFiles = files?.files.filter(file => moduleKey === "catalogue" ? ["logo", "brochure", "video", "product_photo"].includes(file.kind) : file.kind === "design_pdf") ?? [];
   const tech = moduleKey === "design" ? await ModuleSubmission.findOne({ eventId: oid(actor.eventId), companyId: oid(companyId), module: "design" }, { technicalReview: 1 }).lean() : null;
   const technicallyVerified = tech?.technicalReview?.decision === "approved" && tech.technicalReview.revision === v.revision;
 
@@ -133,6 +137,8 @@ export default async function AdminModulePage({
       }.`}
       revisions={page.revisions}
     >
+      {moduleKey === "possession" && v.status === "approved" && <Card className="mb-5"><CardHeader title="Approved Stall Possession Authorization" /><CardBody><a className="text-sm font-semibold underline" href={`/api/documents/possession?companyId=${companyId}`}>Download authorization PDF</a></CardBody></Card>}
+      {files && <CompanyFiles files={relevantFiles} olderTruncated={files.olderTruncated} title={moduleKey === "possession" ? "Supporting Stall Design Files" : "Uploaded Files"} />}
       <div
         className={cn(
           "mb-6 grid min-w-0 items-start gap-5",
