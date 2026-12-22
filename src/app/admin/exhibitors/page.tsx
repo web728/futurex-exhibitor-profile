@@ -446,7 +446,7 @@ export default async function ExhibitorsPage({
 
           <CardBody className="p-0 sm:p-0">
             {res.rows.length ? (
-              <ExhibitorEmailSelection key={qs({})}>
+              <ExhibitorEmailSelection key={qs({})} scope={`${actor.eventId}:${actor.userId}`}>
                 <Table
                   aria-label="Exhibitor directory"
                   className="min-w-[860px]"

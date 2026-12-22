@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Types } from "mongoose";
+import { randomUUID } from "node:crypto";
+import { submitBulkEmail } from "@/server/services/bulk-email";
 import { AuthToken, EventConfig, Outbox, User } from "@/server/models";
 import { extendFormDeadlines } from "@/server/services/config";
 import { resendExhibitorEmails } from "@/server/services/accounts";
@@ -69,4 +71,18 @@ describe("bulk exhibitor administration", () => {
     expect(await resendExhibitorEmails(wrongEvent, [unselected.companyId!])).toMatchObject({ invited: 0, reminded: 0 });
     expect(await Outbox.countDocuments({ userId: unselected.userId })).toBe(0);
   });
+  it("keeps a durable batch receipt and does not invalidate an invite or duplicate a reminder on retry", async () => {
+    const invited = await makeExhibitor(admin);
+    const active = await makeExhibitor(admin);
+    await User.updateOne({ _id: invited.userId }, { $set: { status: "invited" } });
+    const request = { requestId: randomUUID(), ids: [invited.companyId!, active.companyId!] };
+    const responses = await Promise.all([submitBulkEmail(admin, request), submitBulkEmail(admin, request)]);
+    expect(responses.some(response => response.status === "complete")).toBe(true);
+    const receipt = await submitBulkEmail(admin, request);
+    expect(receipt).toEqual({ status: "complete", result: { invited: 1, reminded: 1, skipped: [], failed: [] } });
+    expect(await Outbox.countDocuments({ userId: { $in: [invited.userId, active.userId] } })).toBe(2);
+    expect(await AuthToken.countDocuments({ userId: invited.userId, type: "invite" })).toBe(1);
+    expect(await AuthToken.countDocuments({ userId: invited.userId, revokedAt: null })).toBe(1);
+  });
+
 });

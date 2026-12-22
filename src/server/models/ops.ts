@@ -323,3 +323,21 @@ auditSchema.index({ eventId: 1, createdAt: -1 });
 auditSchema.index({ companyId: 1, createdAt: -1 });
 auditSchema.index({ action: 1, createdAt: -1 });
 export const AuditEvent = model("AuditEvent", auditSchema);
+
+// Durable receipt for a bulk email request. The _id is derived from event, actor and
+// client request ID; MongoDB's built-in unique _id index prevents duplicate execution.
+export interface BulkEmailBatchDoc {
+  _id: string;
+  fingerprint: string;
+  status: "processing" | "complete" | "uncertain";
+  result?: { invited: number; reminded: number; skipped: string[]; failed: string[] };
+  createdAt: Date;
+  updatedAt: Date;
+}
+const bulkEmailBatchSchema = new Schema<BulkEmailBatchDoc>({
+  _id: { type: String, required: true },
+  fingerprint: { type: String, required: true },
+  status: { type: String, enum: ["processing", "complete", "uncertain"], required: true },
+  result: { type: Schema.Types.Mixed },
+}, { timestamps: true, versionKey: false });
+export const BulkEmailBatch = model("BulkEmailBatch", bulkEmailBatchSchema);
