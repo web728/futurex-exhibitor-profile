@@ -13,6 +13,12 @@ export interface StorageAdapter {
   signedDownloadUrl(key: string, filename: string, contentType: string, expiresSeconds?: number, inline?: boolean): Promise<string | null>;
 }
 
+/** Missing storage bytes are distinct from missing DB metadata or provider outages. */
+export function isMissingStorageObject(error: unknown): boolean {
+  const e = error as { code?: string; name?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return e?.code === "ENOENT" || e?.code === "NoSuchKey" || e?.name === "NoSuchKey" || e?.name === "NotFound" || e?.$metadata?.httpStatusCode === 404;
+}
+
 const KEY_RE = /^[a-z0-9/_\-.]+$/i;
 function assertKey(key: string) {
   if (!KEY_RE.test(key) || key.includes("..") || key.startsWith("/")) throw new Error("Invalid storage key");
@@ -136,7 +142,11 @@ export function getStorage(): StorageAdapter {
     });
   } else {
     // Runtime data directory – must not be traced into the build output.
-    storage = new LocalStorage(path.resolve(/*turbopackIgnore: true*/ process.env.STORAGE_LOCAL_DIR || ".data/storage"));
+    const localDir = process.env.STORAGE_LOCAL_DIR || ".data/storage";
+    if (process.env.NODE_ENV === "production" && !path.isAbsolute(localDir)) {
+      console.warn("[storage] local uploads use a release-relative directory; configure a persistent absolute STORAGE_LOCAL_DIR or migrate to private S3 storage");
+    }
+    storage = new LocalStorage(path.resolve(/*turbopackIgnore: true*/ localDir));
   }
   return storage;
 }

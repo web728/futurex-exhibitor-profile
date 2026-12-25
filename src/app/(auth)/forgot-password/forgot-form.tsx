@@ -4,18 +4,19 @@
 import { useActionState } from "react";
 import { Mail, ArrowRight } from "lucide-react";
 
-import { forgotPasswordAction } from "@/app/actions/auth";
+import { submitAccountAccess } from "@/lib/account-access-client";
 import { Field, Input } from "@/components/ui";
 
 import {
   FormMessage,
   SubmitButton,
   fieldError,
+  type FormState,
 } from "@/components/form-bits";
 
 export function ForgotForm() {
-  const [state, action] = useActionState(
-    forgotPasswordAction,
+  const [state, action] = useActionState<FormState, FormData>(
+    (_prev, form) => submitAccountAccess("forgot", form),
     null,
   );
 

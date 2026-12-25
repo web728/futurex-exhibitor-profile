@@ -47,6 +47,7 @@ export function DownloadForm({
 }: DownloadFormProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const busy = useRef(false);
 
@@ -82,6 +83,7 @@ export function DownloadForm({
     busy.current = true;
     setLoading(true);
     setError("");
+    setNotice("");
 
     try {
       const url = new URL(
@@ -164,6 +166,11 @@ export function DownloadForm({
       document.body.appendChild(link);
       link.click();
       link.remove();
+      const exported = response.headers.get("X-Media-Exported");
+      const unavailable = Number(response.headers.get("X-Media-Unavailable") ?? "0");
+      if (unavailable > 0) setNotice(`Downloaded ${exported ?? "available"} files. ${unavailable} files were unavailable. Open missing-files.csv in the ZIP for details.`);
+      else if (exported === "0") setNotice("No eligible submitted media files were found. The ZIP includes an export summary.");
+
 
       window.setTimeout(() => {
         URL.revokeObjectURL(objectUrl);
@@ -208,6 +215,8 @@ export function DownloadForm({
           Preparing your download...
         </p>
       )}
+
+      {notice && <div role="status" className="rounded-[3px] border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">{notice}</div>}
 
       {error && (
         <div

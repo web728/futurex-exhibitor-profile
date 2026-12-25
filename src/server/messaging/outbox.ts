@@ -1,6 +1,6 @@
 
 import { Types } from "mongoose";
-import { isBackgroundOutboxRunning } from "./background";
+import { isBackgroundOutboxRunning, startBackgroundOutbox } from "./background";
 import { AuthToken, Outbox, User, Visitor, type OutboxDoc } from "@/server/models";
 import {
   emailAdapterFromEnv,
@@ -386,6 +386,8 @@ export async function processOutbox(
 export async function retryOutboxMessage(
   id: string,
 ): Promise<boolean> {
+  const message = await Outbox.findById(id).lean<OutboxDoc>();
+  if (!message || await unusableAuthLink(message)) return false;
   const r = await Outbox.updateOne(
     {
       _id: new Types.ObjectId(id),
@@ -411,6 +413,7 @@ export async function retryOutboxMessage(
  * OUTBOX_INLINE=false, the durable worker handles delivery.
  */
 export async function kickOutbox() {
+  startBackgroundOutbox();
   if (isBackgroundOutboxRunning()) return;
   if (process.env.OUTBOX_INLINE === "false") {
     return;

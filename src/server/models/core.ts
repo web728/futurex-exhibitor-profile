@@ -232,6 +232,7 @@ export interface UserDoc {
   failedLogins: number;
   lockedUntil: Date | null;
   lastLoginAt: Date | null;
+  resetMailLeaseUntil?: Date | null;
   passwordChangedAt: Date | null;
   createdBy: Types.ObjectId | null;
   deactivatedAt: Date | null;
@@ -251,6 +252,7 @@ const userSchema = new Schema<UserDoc>(
     failedLogins: { type: Number, default: 0 },
     lockedUntil: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },
+    resetMailLeaseUntil: { type: Date, default: null },
     passwordChangedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     deactivatedAt: { type: Date, default: null },

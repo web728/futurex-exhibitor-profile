@@ -15,7 +15,6 @@ import { PasswordForm } from "@/components/password-form";
 import { Alert } from "@/components/ui";
 
 import {
-  changePasswordAction,
   logoutAction,
 } from "@/app/actions/auth";
 
@@ -91,7 +90,7 @@ export default async function ChangePasswordPage({ searchParams }: { searchParam
         {/* Password change form */}
         <div className="min-w-0">
           <PasswordForm
-            action={changePasswordAction}
+            operation="change"
             callbackUrl={callbackUrl ?? undefined}
             withCurrent
             submitLabel="Change Password"

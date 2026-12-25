@@ -9,7 +9,10 @@ import {
 
 import { AuthFrame } from "@/components/auth-frame";
 import { PasswordForm } from "@/components/password-form";
-import { resetPasswordAction } from "@/app/actions/auth";
+import { connectDb } from "@/server/db";
+import { inspectReset } from "@/server/services/accounts";
+import { AppError } from "@/server/errors";
+import { Alert, buttonVariants } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Reset Password",
@@ -26,6 +29,19 @@ export default async function ResetPage({
   params,
 }: ResetPageProps) {
   const { token } = await params;
+  try {
+    await connectDb();
+    await inspectReset(token);
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    return <AuthFrame title="Reset link unavailable" subtitle="This link is expired, already used or replaced.">
+      <div className="space-y-3">
+        <Alert tone="warn">If you already changed your password, sign in with the new password. Otherwise request a new reset link.</Alert>
+        <Link className={buttonVariants({ variant: "outline" })} href="/login">Sign In</Link>
+        <Link className={buttonVariants()} href="/forgot-password">Request Reset Link</Link>
+      </div>
+    </AuthFrame>;
+  }
 
   return (
     <AuthFrame
@@ -48,7 +64,7 @@ export default async function ResetPage({
 
         {/* Reset password form */}
         <PasswordForm
-          action={resetPasswordAction.bind(null, token)}
+          operation="reset" token={token}
           submitLabel="Set New Password"
         />
 

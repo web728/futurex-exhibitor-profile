@@ -25,17 +25,33 @@ export interface SessionInfo {
 export const getSession = cache(async (): Promise<SessionInfo | null> => {
   const session = await auth();
   const uid = session?.user?.id;
-  if (!uid || !/^[a-f0-9]{24}$/.test(uid)) return null;
+  if (!uid || !/^[a-f0-9]{24}$/.test(uid)) {
+    if (session?.user) console.warn("[auth:session] invalid_session_identity");
+    return null;
+  }
   await connectDb();
   const user = await User.findById(uid).lean<UserDoc>();
-  if (!user || user.status !== "active" || user.sessionVersion !== session.user.sv) return null;
+  if (!user || user.status !== "active") {
+    console.warn("[auth:session] account_unavailable");
+    return null;
+  }
+  if (user.sessionVersion !== session.user.sv) {
+    console.info("[auth:session] session_revoked");
+    return null;
+  }
   const event = await getCurrentEvent();
   let companyId: string | null = null;
   if (user.role === "exhibitor") {
     const m = await Membership.findOne({ eventId: event._id, userId: user._id }).lean();
-    if (!m) return null;
+    if (!m) {
+      console.warn("[auth:session] current_event_membership_missing");
+      return null;
+    }
     const company = await Company.findById(m.companyId, { status: 1 }).lean();
-    if (!company || company.status === "cancelled") return null;
+    if (!company || company.status === "cancelled") {
+      console.warn("[auth:session] company_unavailable");
+      return null;
+    }
     companyId = m.companyId.toString();
   }
   const h = await headers();

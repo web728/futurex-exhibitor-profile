@@ -374,6 +374,11 @@ describe(
           "reset@example.com",
           "reset",
         );
+        // Parallel requests must reuse the valid token, not invalidate the email in flight.
+        await Promise.all([requestPasswordReset("reset@example.com", "2.2.2.3"), requestPasswordReset("reset@example.com", "2.2.2.3")]);
+        expect(await AuthToken.countDocuments({ userId: before!._id, type: "reset" })).toBe(1);
+        expect(await tokenFromOutbox("reset@example.com", "reset")).toBe(raw);
+
 
         await resetPassword(
           raw,

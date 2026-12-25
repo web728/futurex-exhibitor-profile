@@ -1,0 +1,8 @@
+src/app/api/exports/media/route.ts
+src/components/download-form.tsx
+src/server/services/media-export.ts
+src/server/storage/index.ts
+src/server/services/media-archive.ts
+tests/unit/media-archive.test.ts
+tests/unit/media-export-scope.test.ts
+HOSTINGER-MEDIA-EXPORT-RECOVERY.md

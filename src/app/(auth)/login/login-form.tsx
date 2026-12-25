@@ -12,18 +12,19 @@ import {
   ArrowRight,
 } from "lucide-react";
 
-import { loginAction } from "@/app/actions/auth";
+import { submitAccountAccess } from "@/lib/account-access-client";
 import { Field, Input } from "@/components/ui";
 
 import {
   FormMessage,
   SubmitButton,
   fieldError,
+  type FormState,
 } from "@/components/form-bits";
 
 export function LoginForm({ callbackUrl }: { callbackUrl?: string } = {}) {
-  const [state, action] = useActionState(
-    loginAction,
+  const [state, action] = useActionState<FormState, FormData>(
+    (_prev, form) => submitAccountAccess("login", form),
     null,
   );
 

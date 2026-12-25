@@ -180,6 +180,7 @@ const nextConfig: NextConfig = {
         { key: "Content-Security-Policy", value: csp.replace("frame-src 'none'", "frame-src 'self'") },
       ] })),
       { source: "/visitor/:path*", headers: sensitiveHeaders },
+      ...["/", "/login", "/forgot-password", "/api/account-access", "/api/auth/:path*"].map((source) => ({ source, headers: sensitiveHeaders })),
       { source: "/event-tools/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "no-cache" }] },
 
       // Sensitive authentication routes.

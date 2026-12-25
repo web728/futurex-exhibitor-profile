@@ -47,6 +47,10 @@ class InvalidLogin extends CredentialsSignin {
   code = "invalid";
 }
 
+class AccountSetupLogin extends CredentialsSignin {
+  code = "account_setup";
+}
+
 class LockedLogin extends CredentialsSignin {
   code = "locked";
 }
@@ -95,6 +99,7 @@ export const {
   trustHost: true,
 
   secret: process.env.AUTH_SECRET,
+  useSecureCookies: (process.env.AUTH_URL || process.env.APP_URL)?.startsWith("https://") || undefined,
 
   session: {
     strategy: "jwt",
@@ -196,6 +201,7 @@ export const {
               },
             );
 
+            if (error.reason === "account_setup") throw new AccountSetupLogin();
             if (error.reason === "locked") {
               throw new LockedLogin();
             }

@@ -16,9 +16,9 @@ import {
   buttonVariants,
 } from "@/components/ui";
 
-import { acceptInviteAction } from "@/app/actions/auth";
 import { connectDb } from "@/server/db";
 import { inspectInvite } from "@/server/services/accounts";
+import { AppError } from "@/server/errors";
 
 import { cn } from "@/lib/utils";
 
@@ -49,7 +49,8 @@ export default async function InvitePage({
 
   try {
     invite = await inspectInvite(token);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
     invite = null;
   }
 
@@ -145,10 +146,7 @@ export default async function InvitePage({
 
         {/* Password creation */}
         <PasswordForm
-          action={acceptInviteAction.bind(
-            null,
-            token,
-          )}
+          operation="invite" token={token}
           submitLabel="Activate and Sign In"
           email={invite.email}
         />

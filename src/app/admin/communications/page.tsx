@@ -1000,8 +1000,9 @@ export default async function CommunicationsPage({
                         </Td>
 
                         <Td className="align-top">
-                          {message.status === "failed" ||
-                          message.status === "skipped" ? (
+                          {(message.status === "failed" || message.status === "skipped") && /Account link expired, used or replaced|Visitor access was revoked or replaced/i.test(message.lastError ?? "") ? (
+                            <span className="text-xs text-steel">Request a fresh link</span>
+                          ) : message.status === "failed" || message.status === "skipped" ? (
                             <ActionForm
                               action={retryOutboxAction.bind(
                                 null,

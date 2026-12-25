@@ -27,12 +27,11 @@ import {
 } from "@/components/form-bits";
 
 import { cn } from "@/lib/utils";
+import { submitAccountAccess, type AccountOperation } from "@/lib/account-access-client";
 
 interface PasswordFormProps {
-  action: (
-    prev: FormState,
-    fd: FormData,
-  ) => Promise<FormState>;
+  operation: AccountOperation;
+  token?: string;
 
   withCurrent?: boolean;
   submitLabel: string;
@@ -115,14 +114,15 @@ function PasswordInput({
 }
 
 export function PasswordForm({
-  action,
+  operation,
+  token,
   withCurrent,
   submitLabel,
   email,
   callbackUrl,
 }: PasswordFormProps) {
   const [state, formAction] =
-    useActionState(action, null);
+    useActionState<FormState, FormData>((_prev, form) => submitAccountAccess(operation, form, token), null);
 
   const currentError =
     fieldError(state, "current");

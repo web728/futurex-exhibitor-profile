@@ -35,7 +35,7 @@ import { enqueue, kickOutbox } from "@/server/messaging/outbox";
 import { renderEmail } from "@/server/messaging/templates";
 import { isEmail, normalizeEmail } from "@/lib/text";
 import { SCHEMES, SCHEME_LABELS, type Role, type Scheme } from "@/lib/constants";
-import { getConfig } from "./event";
+import { getConfig, getCurrentEvent } from "./event";
 import { upsertStallInternal } from "./profile";
 import { getStorage } from "@/server/storage";
 
@@ -49,7 +49,7 @@ const LOCK_MINUTES = 15;
 // ---------------------------------------------------------------------------
 
 export class LoginError extends Error {
-  constructor(public readonly reason: "invalid" | "locked" | "rate_limited") {
+  constructor(public readonly reason: "invalid" | "locked" | "rate_limited" | "account_setup") {
     super(reason);
   }
 }
@@ -71,7 +71,7 @@ export async function authenticate(emailRaw: string, password: string, ip = "unk
   try {
     console.info("[auth:accounts] rate-limit:start");
     await consumeRateLimit("login", `${email}|${ip}`, 10, 15 * 60);
-    await consumeRateLimit("login-ip", ip, 50, 15 * 60);
+    await consumeRateLimit("login-ip", ip, 200, 15 * 60);
     console.info("[auth:accounts] rate-limit:ok");
   } catch (e) {
     if (e instanceof AppError && e.code === "rate_limited") throw new LoginError("rate_limited");
@@ -111,9 +111,26 @@ export async function authenticate(emailRaw: string, password: string, ip = "unk
     throw new LoginError(lock ? "locked" : "invalid");
   }
   console.info("[auth:accounts] login-update:start");
-  await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  // Check the same membership required by getSession, before issuing a cookie.
+  // Only disclose this separate setup issue AFTER a correct password.
+  if (user.role === "exhibitor") {
+    const event = await getCurrentEvent();
+    const member = await Membership.findOne({ userId: user._id, eventId: event._id }).lean();
+    if (!member || !(await Company.exists({ _id: member.companyId, eventId: event._id, status: { $ne: "cancelled" } }))) {
+      throw new LoginError("account_setup");
+    }
+  }
+  // Legacy accounts without a persisted sessionVersion otherwise receive a JWT
+  // that can never satisfy the session guard. Repair only after verification.
+  const version = user.sessionVersion ?? 1;
+  const fresh = await User.findOneAndUpdate(
+    { _id: user._id, status: "active", passwordHash: user.passwordHash, sessionVersion: user.sessionVersion ?? null },
+    { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date(), sessionVersion: version } },
+    { returnDocument: "after" },
+  ).lean<UserDoc>();
+  if (!fresh) throw new LoginError("invalid"); // password/account changed concurrently
   console.info("[auth:accounts] login-update:ok");
-  return { id: user._id.toString(), email: user.email, name: user.name, role: user.role, sv: user.sessionVersion };
+  return { id: fresh._id.toString(), email: fresh.email, name: fresh.name, role: fresh.role, sv: fresh.sessionVersion };
 }
 
 // ---------------------------------------------------------------------------
@@ -190,10 +207,12 @@ export async function acceptInvite(raw: string, password: string): Promise<{ ema
   if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
   const passwordHash = await hashPassword(password);
   await consumeToken(t._id);
-  await User.updateOne(
-    { _id: user._id },
-    { $set: { passwordHash, status: "active", mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null }, $inc: { sessionVersion: 1 } },
+  const updated = await User.updateOne(
+    { _id: user._id, status: user.status, sessionVersion: user.sessionVersion ?? null },
+    { $set: { passwordHash, status: "active", mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null, sessionVersion: (user.sessionVersion ?? 0) + 1 } },
   );
+  if (!updated.modifiedCount) throw badRequest("Account changed. Please sign in or request a fresh link.");
+  await AuthToken.updateMany({ userId: user._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
   await audit(null, "auth.invite_accepted", { type: "user", id: user._id }, { email: user.email });
   return { email: user.email };
 }
@@ -230,8 +249,14 @@ export async function resendExhibitorEmails(actor: Actor, companyIds: string[]) 
     }
     try {
       if (user.status === "invited") {
-        const { raw } = await issueToken("invite", user._id, oid(actor.userId));
-        await sendInviteEmail(user, raw, actor.eventId, false);
+        const current = await AuthToken.findOne({
+          userId: user._id, type: "invite", usedAt: null, revokedAt: null, expiresAt: { $gt: new Date(Date.now() + 5 * 60_000) },
+        }).sort({ createdAt: -1 }).lean<AuthTokenDoc>();
+        const queued = current && await Outbox.exists({ idempotencyKey: `invite:${current.tokenHash}`, to: user.email, status: { $in: ["pending", "processing"] } });
+        if (!queued) {
+          const { raw } = await issueToken("invite", user._id, oid(actor.userId));
+          await sendInviteEmail(user, raw, actor.eventId, false);
+        }
         result.invited++;
       } else {
         const { text, html } = renderEmail({
@@ -292,7 +317,7 @@ export async function requestPasswordReset(emailRaw: string, ip = "unknown"): Pr
   const trace = sha256Hex(email).slice(0, 16);
   try {
     await consumeRateLimit("reset", email, 5, 3600);
-    await consumeRateLimit("reset-ip", ip, 20, 3600);
+    await consumeRateLimit("reset-ip", ip, 100, 3600);
   } catch (error) {
     if (!(error instanceof AppError) || error.code !== "rate_limited") throw error;
     console.info("[auth:reset] rate_limited", { trace });
@@ -324,23 +349,58 @@ export async function requestPasswordReset(emailRaw: string, ip = "unknown"): Pr
       console.info("[auth:reset] invitation_outbox_missing_admin_resend_required", { trace });
       return;
     }
-    await Outbox.updateOne({ _id: message._id, status: { $in: ["sent", "simulated", "failed", "skipped"] } }, { $set: { status: "pending", attempts: 0, nextAttemptAt: new Date(), lockedUntil: null, lastError: "", providerMessageId: "", deliveredAt: null } });
+    await Outbox.updateOne({ _id: message._id, $or: [
+      { status: { $in: ["failed", "skipped"] } },
+      { status: { $in: ["sent", "simulated"] }, updatedAt: { $lte: new Date(Date.now() - 60_000) } },
+    ] }, { $set: { status: "pending", attempts: 0, nextAttemptAt: new Date(), lockedUntil: null, lastError: "", providerMessageId: "", deliveredAt: null } });
     await audit(null, "auth.invite_recovery_requested", { type: "user", id: user._id }, {});
     console.info("[auth:reset] invitation_recovery_queued", { trace });
     await kickOutbox();
     return;
   }
-  const { raw } = await issueToken("reset", user._id, null);
-  const { text, html } = renderEmail({
-    heading: "Reset your password",
-    paragraphs: [`A password reset was requested for ${user.email}.`, `The link below can be used once and expires in ${RESET_TTL_MINUTES} minutes.`],
-    cta: { label: "Choose a New Password", path: `/reset-password/${raw}` },
-    footerNote: "If you did not request this, ignore this email – your password is unchanged.",
-  });
-  await enqueue({ channel: "email", to: user.email, subject: "Password reset – Futurex Exhibitor Connect", text, html, template: "reset", idempotencyKey: `reset:${sha256Hex(raw)}`, userId: user._id });
-  await audit(null, "auth.reset_requested", { type: "user", id: user._id }, { ip });
-  console.info("[auth:reset] reset_queued", { trace });
-  await kickOutbox();
+  const leaseUntil = new Date(Date.now() + 60_000);
+  const claimed = await User.updateOne(
+    { _id: user._id, status: "active", $or: [{ resetMailLeaseUntil: null }, { resetMailLeaseUntil: { $lte: new Date() } }] },
+    { $set: { resetMailLeaseUntil: leaseUntil } },
+  );
+  if (!claimed.modifiedCount) return; // another request is already preparing this email
+  try {
+    const existing = await AuthToken.findOne({
+      userId: user._id, type: "reset", usedAt: null, revokedAt: null,
+      expiresAt: { $gt: new Date(Date.now() + 5 * 60_000) },
+    }).sort({ createdAt: -1 }).lean<AuthTokenDoc>();
+    if (existing) {
+      const message = await Outbox.findOne({ idempotencyKey: `reset:${existing.tokenHash}`, userId: user._id, to: user.email }).lean();
+      if (message) {
+        // Pending/processing means the mail is already being delivered.
+        // Recent accepted mail is not spammed; later resend reuses the exact same link.
+        await Outbox.updateOne({
+          _id: message._id, status: { $in: ["sent", "simulated", "failed", "skipped"] },
+          updatedAt: { $lte: new Date(Date.now() - 60_000) },
+        }, { $set: { status: "pending", attempts: 0, nextAttemptAt: new Date(), lockedUntil: null, lastError: "", providerMessageId: "", deliveredAt: null } });
+        await kickOutbox();
+        return;
+      }
+    }
+    const { raw } = await issueToken("reset", user._id, null);
+    const { text, html } = renderEmail({
+      heading: "Reset your password",
+      paragraphs: [`A password reset was requested for ${user.email}.`, `The link below can be used once and expires in ${RESET_TTL_MINUTES} minutes.`],
+      cta: { label: "Choose a New Password", path: `/reset-password/${raw}` },
+      footerNote: "If you did not request this, ignore this email – your password is unchanged.",
+    });
+    await enqueue({ channel: "email", to: user.email, subject: "Password reset – Futurex Exhibitor Connect", text, html, template: "reset", idempotencyKey: `reset:${sha256Hex(raw)}`, userId: user._id });
+    await audit(null, "auth.reset_requested", { type: "user", id: user._id }, { ip });
+    console.info("[auth:reset] reset_queued", { trace });
+    await kickOutbox();
+  } finally {
+    await User.updateOne({ _id: user._id, resetMailLeaseUntil: leaseUntil }, { $set: { resetMailLeaseUntil: null } });
+  }
+}
+
+export async function inspectReset(raw: string): Promise<void> {
+  const t = await findValidToken("reset", raw);
+  if (!(await User.exists({ _id: t.userId, status: "active" }))) throw badRequest("This link is invalid or has expired.");
 }
 
 export async function resetPassword(raw: string, password: string) {
@@ -351,10 +411,12 @@ export async function resetPassword(raw: string, password: string) {
   if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
   const passwordHash = await hashPassword(password);
   await consumeToken(t._id);
-  await User.updateOne(
-    { _id: user._id },
-    { $set: { passwordHash, mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null }, $inc: { sessionVersion: 1 } },
+  const updated = await User.updateOne(
+    { _id: user._id, status: user.status, sessionVersion: user.sessionVersion ?? null },
+    { $set: { passwordHash, mustChangePassword: false, passwordChangedAt: new Date(), failedLogins: 0, lockedUntil: null, sessionVersion: (user.sessionVersion ?? 0) + 1 } },
   );
+  if (!updated.modifiedCount) throw badRequest("Account changed. Please sign in or request a fresh link.");
+  await AuthToken.updateMany({ userId: user._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
   await audit(null, "auth.password_reset", { type: "user", id: user._id }, {});
   return { email: user.email };
 }
@@ -366,10 +428,12 @@ export async function changePassword(actor: Actor, current: string, next: string
   if (current === next) throw invalid([{ path: "password", message: "Choose a different password." }]);
   const policy = checkPasswordPolicy(next, user.email);
   if (!policy.ok) throw invalid([{ path: "password", message: policy.error! }], policy.error);
-  await User.updateOne(
-    { _id: user._id },
-    { $set: { passwordHash: await hashPassword(next), mustChangePassword: false, passwordChangedAt: new Date() }, $inc: { sessionVersion: 1 } },
+  const updated = await User.updateOne(
+    { _id: user._id, status: "active", passwordHash: user.passwordHash, sessionVersion: user.sessionVersion ?? null },
+    { $set: { passwordHash: await hashPassword(next), mustChangePassword: false, passwordChangedAt: new Date(), sessionVersion: (user.sessionVersion ?? 0) + 1 } },
   );
+  if (!updated.modifiedCount) throw badRequest("Account changed. Please sign in again.");
+  await AuthToken.updateMany({ userId: user._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
   await audit(actor, "auth.password_changed", { type: "user", id: user._id });
 }
 
