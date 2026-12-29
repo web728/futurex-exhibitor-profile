@@ -7,7 +7,8 @@ import { invalid } from "@/server/errors";
 import { enqueue, kickOutbox } from "@/server/messaging/outbox";
 import { renderEmail } from "@/server/messaging/templates";
 import { MODULE_KEYS, MODULE_LABELS, MODULE_PATHS, type ModuleKey } from "@/lib/constants";
-import { applicability } from "./modules";
+import { applicability, requiresApproval } from "./modules";
+import { REMINDER_SEND_FILTERS, matchesReminderFilter, type ReminderExhibitor, type ReminderStatus } from "@/lib/reminder-filters";
 
 const announcementInput = z.object({
   title: z.string().trim().min(3).max(150),
@@ -116,22 +117,65 @@ export async function sendAnnouncement(actor: Actor, input: AnnouncementInput) {
   return { id: ann._id.toString(), ...res, duplicate: false };
 }
 
-const PENDING = ["not_started", "draft", "changes_requested"];
+/** Read the same persisted form statuses for the preview and the actual send. */
+async function reminderRows(eventId: Types.ObjectId, companies: CompanyDoc[], userByCompany: Map<string, UserDoc[]>): Promise<ReminderExhibitor[]> {
+  const companyIds = companies.map((c) => c._id);
+  const [stalls, subs] = await Promise.all([
+    Stall.find({ eventId, companyId: { $in: companyIds } }, { companyId: 1, scheme: 1, hall: 1, stallNumber: 1 }).lean(),
+    ModuleSubmission.find({ eventId, companyId: { $in: companyIds } }, { companyId: 1, module: 1, status: 1 }).lean(),
+  ]);
+  const stallBy = new Map(stalls.map((s) => [s.companyId.toString(), s]));
+  const statusBy = new Map(subs.map((s) => [`${s.companyId}:${s.module}`, s.status]));
+  return companies.map<ReminderExhibitor>((c) => {
+    const id = c._id.toString();
+    const stall = stallBy.get(id) ?? null;
+    const statuses = {} as Record<ModuleKey, ReminderStatus>;
+    for (const formKey of MODULE_KEYS) {
+      const applicable = applicability(formKey, stall);
+      const status = statusBy.get(`${id}:${formKey}`) ?? "not_started";
+      statuses[formKey] = applicable !== "applicable" ? applicable
+        : status === "submitted" && requiresApproval(formKey) ? "pending_review" : status;
+    }
+    return {
+      id, name: c.displayName || c.legalName,
+      emails: [...new Set((userByCompany.get(id) ?? []).map((u) => u.email))],
+      hall: stall?.hall ?? "", stall: stall?.stallNumber ?? "", scheme: stall?.scheme ?? "", statuses,
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
 
-/** Reminder for one form to every company where it applies and is still pending. */
-export async function sendModuleReminder(actor: Actor, module: ModuleKey, input: { audience: "all" | "selected"; companyIds: string[]; channels: ("in_app" | "email" | "whatsapp")[]; note?: string }) {
+export async function listReminderExhibitors(actor: Actor): Promise<ReminderExhibitor[]> {
+  assertAdmin(actor);
+  const eventId = oid(actor.eventId);
+  const { companies, userByCompany } = await recipientsFor(eventId, "all", []);
+  return reminderRows(eventId, companies, userByCompany);
+}
+
+const reminderInput = z.object({
+  audience: z.enum(["all", "selected"]),
+  companyIds: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(2000),
+  channels: z.array(z.enum(["in_app", "email", "whatsapp"])).min(1, { error: "Choose at least one channel" }),
+  statusFilter: z.enum(REMINDER_SEND_FILTERS).default("pending"),
+  note: z.string().optional(),
+});
+
+/** Reminder for one form, limited to the chosen companies and their current actionable status. */
+export async function sendModuleReminder(actor: Actor, module: ModuleKey, input: { audience: "all" | "selected"; companyIds: string[]; channels: ("in_app" | "email" | "whatsapp")[]; statusFilter?: string; note?: string }) {
   assertAdmin(actor);
   if (!MODULE_KEYS.includes(module)) throw invalid([{ path: "module", message: "Unknown form." }]);
-  if (!input.channels.length) throw invalid([{ path: "channels", message: "Choose at least one channel." }]);
+  const parsed = reminderInput.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
+  const d = parsed.data;
+  if (d.audience === "selected" && !d.companyIds.length) throw invalid([{ path: "companyIds", message: "Select at least one matching exhibitor." }]);
   const eventId = oid(actor.eventId);
-  const { companies, userByCompany } = await recipientsFor(eventId, input.audience, input.companyIds);
-  const stalls = await Stall.find({ eventId, companyId: { $in: companies.map((c) => c._id) } }).lean();
-  const subs = await ModuleSubmission.find({ eventId, module, companyId: { $in: companies.map((c) => c._id) } }, { companyId: 1, status: 1 }).lean();
-  const statusBy = new Map(subs.map((s) => [s.companyId.toString(), s.status]));
-  const stallBy = new Map(stalls.map((s) => [s.companyId.toString(), s]));
-  const targets = companies.filter((c) => applicability(module, stallBy.get(c._id.toString()) ?? null) !== "not_applicable" && PENDING.includes(statusBy.get(c._id.toString()) ?? "not_started"));
+  const { companies, userByCompany } = await recipientsFor(eventId, d.audience, d.companyIds);
+  const rows = await reminderRows(eventId, companies, userByCompany);
+  const eligible = new Set(rows.filter((row) => matchesReminderFilter(row.statuses[module], d.statusFilter)).map((row) => row.id));
+  const targets = companies.filter((c) => eligible.has(c._id.toString()));
+  const skippedNoLongerMatching = (d.audience === "selected" ? new Set(d.companyIds).size : companies.length) - targets.length;
+  if (!targets.length) return { recipients: 0, skippedOptOut: 0, skippedNoLongerMatching };
   const title = `Reminder: ${MODULE_LABELS[module]} is pending`;
-  const body = `Please complete and submit ${MODULE_LABELS[module]} in the exhibitor portal.${input.note?.trim() ? `\n\n${input.note.trim().slice(0, 1000)}` : ""}`;
+  const body = `Please complete and submit ${MODULE_LABELS[module]} in the exhibitor portal.${d.note?.trim() ? `\n\n${d.note.trim().slice(0, 1000)}` : ""}`;
   const ann = (
     await Announcement.create({
       eventId,
@@ -139,17 +183,17 @@ export async function sendModuleReminder(actor: Actor, module: ModuleKey, input:
       title,
       body,
       category: "transactional",
-      audience: input.audience,
+      audience: d.audience,
       companyIds: targets.map((c) => c._id),
-      channels: input.channels,
+      channels: d.channels,
       module,
       createdBy: oid(actor.userId),
       createdByName: actor.name,
     })
   ).toObject() as AnnouncementDoc;
   const res = await fanOut(actor, ann, targets, userByCompany, `/portal/${MODULE_PATHS[module]}`);
-  await audit(actor, "communication.reminder_sent", { type: "announcement", id: ann._id }, { module, ...res });
-  return res;
+  await audit(actor, "communication.reminder_sent", { type: "announcement", id: ann._id }, { module, statusFilter: d.statusFilter, skippedNoLongerMatching, ...res });
+  return { ...res, skippedNoLongerMatching };
 }
 
 export async function listAnnouncements(actor: Actor, limit = 50) {

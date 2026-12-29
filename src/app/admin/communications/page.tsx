@@ -17,6 +17,7 @@ import { requireAdminPage } from "@/server/session";
 
 import {
   listAnnouncements,
+  listReminderExhibitors,
   listOutbox,
   outboxStats,
 } from "@/server/services/announcements";
@@ -51,10 +52,7 @@ import {
   buttonVariants,
 } from "@/components/ui";
 
-import {
-  MODULE_KEYS,
-  MODULE_LABELS,
-} from "@/lib/constants";
+import { ReminderComposer } from "./reminder-composer";
 
 import { formatIST } from "@/lib/dates";
 import { cn } from "@/lib/utils";
@@ -355,6 +353,7 @@ export default async function CommunicationsPage({
   const [
     companies,
     announcements,
+    reminderExhibitors,
     stats,
     outbox,
   ] = await Promise.all([
@@ -374,6 +373,7 @@ export default async function CommunicationsPage({
       .lean(),
 
     listAnnouncements(actor, 20),
+    listReminderExhibitors(actor),
 
     outboxStats(actor),
 
@@ -692,7 +692,7 @@ export default async function CommunicationsPage({
                   Form Reminder
                 </span>
               }
-              description="Remind exhibitors about applicable forms that are still pending."
+              description="Choose a form and status, then send to all matching or selected exhibitors."
             />
 
             <CardBody>
@@ -701,68 +701,9 @@ export default async function CommunicationsPage({
                 confirm="Send reminders now?"
                 className="space-y-5"
               >
-                <Field
-                  label="Form"
-                  htmlFor="r-mod"
-                  required
-                >
-                  <Select
-                    id="r-mod"
-                    name="module"
-                    required
-                  >
-                    {MODULE_KEYS.map((module) => (
-                      <option
-                        key={module}
-                        value={module}
-                      >
-                        {MODULE_LABELS[module]}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-
-                <Field
-                  label="Additional Note"
-                  htmlFor="r-note"
-                  hint="Optional message to include with the reminder."
-                >
-                  <Textarea
-                    id="r-note"
-                    name="note"
-                    rows={3}
-                    className="min-h-28"
-                    placeholder="Add any relevant instructions..."
-                  />
-                </Field>
-
-                <div className="border-t border-line pt-5">
-                  <Audience
-                    companies={list}
-                    idPrefix="r"
-                  />
-                </div>
-
-                <div className="border-t border-line pt-5">
+                <ReminderComposer exhibitors={reminderExhibitors}>
                   <Channels idPrefix="r" />
-                </div>
-
-                <div className="border-t border-line pt-5">
-                  <SubmitButton
-                    className={cn(
-                      "h-auto min-h-11 w-full",
-                      "whitespace-normal px-4 py-2.5",
-                      "leading-snug sm:w-auto",
-                    )}
-                  >
-                    <Send
-                      className="size-4 shrink-0"
-                      aria-hidden="true"
-                    />
-
-                    Send Reminders
-                  </SubmitButton>
-                </div>
+                </ReminderComposer>
               </ActionForm>
             </CardBody>
           </Card>

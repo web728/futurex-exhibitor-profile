@@ -213,8 +213,10 @@ export async function sendAnnouncementAction(_p: FormState, fd: FormData) {
 export async function sendReminderAction(_p: FormState, fd: FormData) {
   const channels = fd.getAll("channels").map(String) as ("in_app" | "email" | "whatsapp")[];
   return act(
-    (a) => sendModuleReminder(a, mod(s(fd, "module")), { audience: s(fd, "audience") === "selected" ? "selected" : "all", companyIds: fd.getAll("companyIds").map(String), channels, note: String(fd.get("note") ?? "") }),
-    (d) => `Reminder queued for ${d.recipients} exhibitor(s) with this form pending.`,
+    (a) => sendModuleReminder(a, mod(s(fd, "module")), { audience: "selected", companyIds: fd.getAll("companyIds").map(String), statusFilter: s(fd, "statusFilter"), channels, note: String(fd.get("note") ?? "") }),
+    (d) => d.recipients
+      ? `Reminder queued for ${d.recipients} exhibitor(s).${d.skippedNoLongerMatching ? ` ${d.skippedNoLongerMatching} no longer match and were skipped.` : ""}`
+      : "No reminders queued. The selected exhibitors no longer match this filter.",
     ["/admin/communications"],
   );
 }
