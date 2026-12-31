@@ -32,6 +32,7 @@ import {
 
 import { ActionForm } from "@/components/action-form";
 import { SubmitButton } from "@/components/form-bits";
+import { RevisionHistoryList } from "@/components/revision-history";
 import { PassStatusBadge } from "@/components/status-badge";
 
 import {
@@ -145,7 +146,7 @@ export default async function AdminPassPage({
         subjectId: pass._id,
       })
         .select(
-          "_id revision createdAt actorName",
+          "_id revision createdAt actorName actorRole action data totals reason",
         )
         .sort({ revision: -1 })
         .lean(),
@@ -713,32 +714,7 @@ export default async function AdminPassPage({
                       Submission Versions
                     </h3>
 
-                    <ul className="divide-y divide-line">
-                      {versions.map((version) => (
-                        <li
-                          key={version._id.toString()}
-                          className="relative space-y-2 py-3 first:pt-0 last:pb-0"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone="neutral">
-                              V{version.revision}
-                            </Badge>
-
-                            <span className="text-xs font-semibold">
-                              Submitted
-                            </span>
-                          </div>
-
-                          <p className="break-words text-xs leading-relaxed text-ink-2">
-                            By {version.actorName}
-                          </p>
-
-                          <p className="tabular text-[11px] leading-relaxed text-steel">
-                            {formatIST(version.createdAt)}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
+                    <RevisionHistoryList subject="pass" revisions={versions} />
                   </section>
                 ) : null}
 

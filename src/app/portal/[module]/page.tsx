@@ -27,7 +27,7 @@ export default async function ModulePage({ params }: { params: Promise<{ module:
   const page = await loadModulePage(actor, moduleKey);
   const marketing = page.bundle.company.marketing;
   return (
-    <ModuleChrome view={page.view} revisions={page.revisions} audience="exhibitor">
+    <ModuleChrome view={page.view} revisions={page.revisions} revisionLabels={page.revisionLabels} audience="exhibitor">
       {moduleKey === "furniture" && page.bundle.stall?.scheme === "indoor_shell" ? (
         <div className="mb-6">
           <ShellFacilities stall={page.bundle.stall} bands={page.config.shellBands} />

@@ -13,6 +13,7 @@ import { renderTerms } from "@/server/defaults";
 import type { Actor } from "@/server/actor";
 import type { ModuleKey } from "@/lib/constants";
 import type { CatalogueData, DesignData } from "@/lib/schemas";
+import { revisionAssetIds, type HistoryLabels } from "@/lib/revision-history";
 import type { CatalogueEntry } from "@/components/modules/simple-forms";
 
 /** Everything a module page needs, for exhibitors (own company) or admins (companyId given). */
@@ -25,8 +26,10 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
   ]);
   const currency = currencyForCountry(bundle.company.country);
   const extra: Record<string, unknown> = {};
+  const revisionLabels: HistoryLabels = {};
   if (module === "furniture") {
     const items = await listCatalogue(actor.eventId);
+    revisionLabels.furniture = Object.fromEntries(items.map(i => [i._id.toString(), i.name]));
     const imageIds = items.flatMap(i => i.imageAssetId ? [i.imageAssetId] : []);
     const images = imageIds.length ? await Asset.find({ _id: { $in: imageIds }, eventId: oid(actor.eventId), kind: "catalogue_image", deletedAt: null, scanStatus: { $ne: "infected" } }, { _id: 1 }).lean() : [];
     const validImages = new Set(images.map(image => image._id.toString()));
@@ -55,10 +58,16 @@ export async function loadModulePage<K extends ModuleKey>(actor: Actor, module: 
       body: renderTerms(config.terms.design.body, { indoorMaxHeightFeet: config.indoorMaxHeightFeet, depositINR: depositLabel(config, currency) }),
     };
   }
+  if (module === "catalogue" || module === "design") {
+    const ids = revisionAssetIds(revisions);
+    const historicalAssets = await assetSummaries(actor, view.companyId, ids);
+    revisionLabels.assets = Object.fromEntries([...historicalAssets].map(([id, asset]) => [id, asset.name]));
+  }
   const c = bundle.company;
   return {
     view: plain(view),
     revisions: plain(revisions),
+    revisionLabels,
     config: plain({
       gstBps: config.gstBps,
       currency,

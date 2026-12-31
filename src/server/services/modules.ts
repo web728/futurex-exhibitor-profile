@@ -20,6 +20,7 @@ import {
 } from "@/server/models";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
 import { audit } from "@/server/audit";
+import { furnitureSubmissionCount, furnitureSubmissionsRemaining, FURNITURE_REVISION_LIMIT_MESSAGE } from "@/lib/furniture-revision-limit";
 import { possessionIsApproved } from "@/lib/clearance-state";
 import { badRequest, conflict, forbidden, invalid, locked, notFound } from "@/server/errors";
 import { MODULE_LABELS, MODULE_PATHS, isBare, type ModuleKey, type SubmissionStatus } from "@/lib/constants";
@@ -148,6 +149,7 @@ export interface ModuleView<K extends ModuleKey = ModuleKey> {
   lock: { deadline: string | null; deadlinePassed: boolean; locked: boolean; unlockExpiresAt: string | null };
   overdue: boolean;
   allowNotRequired: boolean;
+  furnitureSubmissionsRemaining?: number;
 }
 
 function stable(v: unknown): string {
@@ -174,6 +176,20 @@ function stripStamps(module: ModuleKey, data: unknown): unknown {
   return data;
 }
 
+// Existing furniture submissions predate the counter. Infer their usage from
+// immutable organizer edits, then persist the counter with the next revision CAS.
+async function furnitureCount(sub: Pick<ModuleSubmissionDoc, "_id" | "revision" | "furnitureExhibitorSubmissions"> | null): Promise<number> {
+  if (!sub || !sub.revision) return 0;
+  const stored = sub.furnitureExhibitorSubmissions;
+  if (typeof stored === "number" && Number.isInteger(stored) && stored >= 0) return stored;
+  const organizerEdits = await Revision.countDocuments({ subjectType: "module", subjectId: sub._id, revision: { $lte: sub.revision }, action: "admin_edit" });
+  return furnitureSubmissionCount(sub.revision, stored, organizerEdits);
+}
+
+async function assertFurnitureAllowance(module: ModuleKey, sub: Pick<ModuleSubmissionDoc, "_id" | "revision" | "furnitureExhibitorSubmissions"> | null) {
+  if (module === "furniture" && furnitureSubmissionsRemaining(await furnitureCount(sub)) === 0) throw locked(FURNITURE_REVISION_LIMIT_MESSAGE);
+}
+
 export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K, companyIdInput?: string | null): Promise<ModuleView<K>> {
   const ctx = await loadCtx(actor, companyIdInput);
   const [sub, lock] = await Promise.all([
@@ -187,11 +203,13 @@ export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K
     const r = parseDraft(module, raw ?? {});
     return r.ok ? r.data : emptyModuleData(module);
   };
-  const data = parse(sub?.draft ?? sub?.submitted ?? {});
+  const furnitureRemaining = module === "furniture" ? furnitureSubmissionsRemaining(await furnitureCount(sub)) : undefined;
+  const furnitureFinal = actor.role === "exhibitor" && furnitureRemaining === 0;
+  const data = parse(furnitureFinal ? (sub?.submitted ?? {}) : (sub?.draft ?? sub?.submitted ?? {}));
   const submitted = sub?.submitted ? (parse(stripStamps(module, sub.submitted)) as ModuleDataMap[K]) : null;
   const draftCmp = sub?.draft ? stable(comparable(module, parse(sub.draft))) : null;
   const hasUnsubmittedChanges =
-    draftCmp !== null && !!sub?.submittedAt
+    !furnitureFinal && draftCmp !== null && !!sub?.submittedAt
       ? draftCmp !== stable(comparable(module, status === "not_required" ? emptyModuleData(module) : submitted))
       : false;
   return {
@@ -214,6 +232,7 @@ export async function getModuleView<K extends ModuleKey>(actor: Actor, module: K
     lock: { deadline: lock.deadline ? new Date(lock.deadline).toISOString() : null, deadlinePassed: lock.deadlinePassed, locked: lock.locked, unlockExpiresAt: lock.unlock?.expiresAt.toISOString() ?? null },
     overdue: isOverdue(status, lock),
     allowNotRequired: NOT_REQUIRED_MODULES.includes(module),
+    ...(module === "furniture" ? { furnitureSubmissionsRemaining: furnitureRemaining } : {}),
   };
 }
 
@@ -243,7 +262,8 @@ export async function saveDraft<K extends ModuleKey>(actor: Actor, module: K, ra
   const now = new Date();
   // A version-zero placeholder may already exist (e.g. after an unlock or review setup).
   // Only create when absent; otherwise use the same compare-and-swap as later saves.
-  const current = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }, { status: 1, version: 1 }).lean();
+  const current = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }, { status: 1, version: 1, revision: 1, furnitureExhibitorSubmissions: 1 }).lean();
+  await assertFurnitureAllowance(module, current);
   if (!current && expectedVersion === 0) {
     try {
       const doc = await ModuleSubmission.create({
@@ -367,6 +387,8 @@ async function writeRevision(
   newStatus: SubmissionStatus,
   reason = "",
 ) {
+  const furnitureCountBefore = sub.module === "furniture" ? await furnitureCount(sub) : undefined;
+  if (furnitureCountBefore !== undefined && actor.role === "exhibitor" && furnitureSubmissionsRemaining(furnitureCountBefore) === 0) throw locked(FURNITURE_REVISION_LIMIT_MESSAGE);
   const revision = sub.revision + 1;
   const now = new Date();
   // Approval-required modules return to "awaiting approval" on every new revision (approval binds revision).
@@ -379,6 +401,7 @@ async function writeRevision(
         submitted: prepared.data,
         totals: prepared.totals,
         revision,
+        ...(furnitureCountBefore !== undefined ? { furnitureExhibitorSubmissions: furnitureCountBefore + (actor.role === "exhibitor" ? 1 : 0) } : {}),
         submittedAt: now,
         firstSubmittedAt: sub.firstSubmittedAt ?? now,
         review: null,
@@ -412,7 +435,7 @@ async function writeRevision(
     if (e && typeof e === "object" && "code" in e && (e as { code: number }).code === 11000) throw conflict();
     throw e;
   }
-  return { revision, version: sub.version + 1 };
+  return { revision, version: sub.version + 1, ...(furnitureCountBefore !== undefined ? { furnitureSubmissionsRemaining: furnitureSubmissionsRemaining(furnitureCountBefore + (actor.role === "exhibitor" ? 1 : 0)) } : {}) };
 }
 
 async function loadOrCreateSub(ctx: Ctx, module: ModuleKey, actor: Actor): Promise<ModuleSubmissionDoc> {
@@ -432,11 +455,13 @@ export async function submitModule<K extends ModuleKey>(actor: Actor, module: K,
   if (lock.locked) throw locked();
   const sub = await ModuleSubmission.findOne({ eventId: ctx.eventId, companyId: ctx.companyId, module }).lean<ModuleSubmissionDoc>();
   if (!sub || sub.version !== expectedVersion) throw conflict();
+  await assertFurnitureAllowance(module, sub);
   if (!sub.draft) throw badRequest("Nothing to submit – make a change first.");
   const parsed = parseDraft(module, sub.draft);
   if (!parsed.ok) throw invalid(parsed.errors);
   const prepared = await prepareSubmission(module, parsed.data, ctx, actor, { byAdmin: false, previousSubmitted: sub.submitted });
-  const { revision, version } = await writeRevision(sub, ctx, actor, "submitted", prepared, "submitted");
+  const result = await writeRevision(sub, ctx, actor, "submitted", prepared, "submitted");
+  const { revision } = result;
   await audit(actor, "module.submitted", { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision });
   const name = ctx.company.displayName || ctx.company.legalName;
   const needsApproval = requiresApproval(module, prepared.data);
@@ -448,7 +473,7 @@ export async function submitModule<K extends ModuleKey>(actor: Actor, module: K,
     key: `module-submitted:${sub._id}:${revision}`,
     email: module !== "design" && (revision > 1 || needsApproval),
   });
-  return { revision, version };
+  return result;
 }
 
 export async function markNotRequired(actor: Actor, module: ModuleKey, expectedVersion: number) {
@@ -460,7 +485,8 @@ export async function markNotRequired(actor: Actor, module: ModuleKey, expectedV
   if (lock.locked) throw locked();
   const sub = await loadOrCreateSub(ctx, module, actor);
   if (sub.version !== expectedVersion) throw conflict();
-  if (sub.status === "not_required" && !sub.draft) return { revision: sub.revision, version: sub.version };
+  await assertFurnitureAllowance(module, sub);
+  if (sub.status === "not_required" && !sub.draft) return { revision: sub.revision, version: sub.version, ...(module === "furniture" ? { furnitureSubmissionsRemaining: furnitureSubmissionsRemaining(await furnitureCount(sub)) } : {}) };
   const empty = emptyModuleData(module) as Record<string, unknown>;
   const currency = currencyForCountry(ctx.company.country);
   const totals =
@@ -469,7 +495,8 @@ export async function markNotRequired(actor: Actor, module: ModuleKey, expectedV
       : module === "power"
         ? ({ ...computePowerTotals({}, { singlePhasePaisePerKw: selectedRate(ctx.config.power.singlePhasePaisePerKw, ctx.config.power.singlePhaseCentsPerKw, currency) ?? 0, threePhasePaisePerKw: selectedRate(ctx.config.power.threePhasePaisePerKw, ctx.config.power.threePhaseCentsPerKw, currency) ?? 0 }, ctx.config.gstBps), currency } as unknown as Record<string, unknown>)
         : null;
-  const { revision, version } = await writeRevision(sub, ctx, actor, "not_required", { data: empty, totals, flags: [] }, "not_required");
+  const result = await writeRevision(sub, ctx, actor, "not_required", { data: empty, totals, flags: [] }, "not_required");
+  const { revision } = result;
   await audit(actor, "module.not_required", { type: "module", id: sub._id, companyId: ctx.companyId }, { module, revision });
   if (revision > 1) {
     const name = ctx.company.displayName || ctx.company.legalName;
@@ -480,7 +507,7 @@ export async function markNotRequired(actor: Actor, module: ModuleKey, expectedV
       key: `module-submitted:${sub._id}:${revision}`,
     });
   }
-  return { revision, version };
+  return result;
 }
 
 /** Admin edit: bypasses deadlines, records a revision with reason, resets approvals and alerts the exhibitor. */

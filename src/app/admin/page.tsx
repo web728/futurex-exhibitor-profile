@@ -445,7 +445,7 @@ export default async function AdminHome({
                       >
                         <div className="flex min-w-0 flex-col gap-1.5">
                           <Link
-                            href={`/admin/exhibitors/${r.companyId}/${modulePath}`}
+                            href={r.subjectType === "pass" ? `/admin/passes/${r.subjectId}#revision-${r.revision}` : `/admin/exhibitors/${r.companyId}/${modulePath}#revision-${r.revision}`}
                             className={cn(
                               "w-fit max-w-full break-words",
                               "text-sm font-semibold",

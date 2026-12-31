@@ -196,12 +196,38 @@ describe("furniture & power totals", () => {
     const sub = await ModuleSubmission.findOne({ companyId: e.companyId, module: "furniture" }).lean();
     const adminNote = await Notification.findOne({ userId: admin.userId, idempotencyKey: `module-submitted:${sub!._id}:2:${admin.userId}` }).lean();
     expect(adminNote?.title).toMatch(/Revised/);
-    // Not Required again wipes the order (exclusive)
+    // A third exhibitor submission is blocked through every write path.
+    expect(v.furnitureSubmissionsRemaining).toBe(0);
+    await expect(markNotRequired(e, "furniture", v.version)).rejects.toMatchObject({ code: "locked" });
+    await expect(saveDraft(e, "furniture", { lines: [] }, v.version)).rejects.toMatchObject({ code: "locked" });
+    await expect(submitModule(e, "furniture", v.version)).rejects.toMatchObject({ code: "locked" });
+    expect(await Revision.countDocuments({ companyId: e.companyId, module: "furniture" })).toBe(2);
+    expect((await getModuleView(e, "furniture")).status).toBe("submitted");
+  });
+
+  it("allows one furniture revision even with organizer edits and honors existing revision history", async () => {
+    const e = await makeExhibitor(admin);
+    const id = await itemId("Black Leather Chair");
+    const lines = (qty: number) => ({ lines: [{ itemId: id, qty }] });
+    await save(e, "furniture", lines(1));
+    await submit(e, "furniture");
+    let v = await getModuleView(e, "furniture");
+    expect(v.furnitureSubmissionsRemaining).toBe(1);
+    await adminEditModule(admin, "furniture", e.companyId!, lines(2), v.version, "Organizer correction");
+    // Simulate a pre-update company with a legacy snapshot.
+    await ModuleSubmission.updateOne({ companyId: e.companyId, module: "furniture" }, { $unset: { furnitureExhibitorSubmissions: 1 } });
+    v = await getModuleView(e, "furniture");
+    expect(v.furnitureSubmissionsRemaining).toBe(1);
     await markNotRequired(e, "furniture", v.version);
     v = await getModuleView(e, "furniture");
+    expect(v.furnitureSubmissionsRemaining).toBe(0);
     expect(v.status).toBe("not_required");
-    expect(v.submitted?.lines ?? []).toEqual([]);
-    expect(await Revision.countDocuments({ companyId: e.companyId, module: "furniture" })).toBe(3);
+    expect(v.data.lines).toEqual([]);
+    await adminEditModule(admin, "furniture", e.companyId!, lines(3), v.version, "Final correction");
+    v = await getModuleView(e, "furniture");
+    expect(v.furnitureSubmissionsRemaining).toBe(0);
+    expect(v.data.lines[0].qty).toBe(3);
+    await expect(saveDraft(e, "furniture", lines(4), v.version)).rejects.toMatchObject({ code: "locked" });
   });
 
   it("admin edit records reason, bypasses deadline and alerts the exhibitor", async () => {

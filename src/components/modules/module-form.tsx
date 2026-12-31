@@ -23,6 +23,7 @@ export function ModuleForm({ moduleKey, page, mode }: { moduleKey: ModuleKey; pa
     hasUnsubmittedChanges: v.hasUnsubmittedChanges,
     draftSavedAt: v.draftSavedAt,
     revision: v.revision,
+    furnitureSubmissionsRemaining: v.furnitureSubmissionsRemaining,
   });
   const assets = (page.extra.assets ?? {}) as Record<string, AssetInfo>;
   const scheme = page.bundle.stall?.scheme ?? "";

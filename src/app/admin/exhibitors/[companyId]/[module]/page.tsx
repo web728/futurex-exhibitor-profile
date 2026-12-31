@@ -135,7 +135,7 @@ export default async function AdminModulePage({
           ? " and resets approval"
           : ""
       }.`}
-      revisions={page.revisions}
+      revisions={page.revisions} revisionLabels={page.revisionLabels}
     >
       {moduleKey === "possession" && v.status === "approved" && <Card className="mb-5"><CardHeader title="Approved Stall Possession Authorization" /><CardBody><a className="text-sm font-semibold underline" href={`/api/documents/possession?companyId=${companyId}`}>Download authorization PDF</a></CardBody></Card>}
       {files && <CompanyFiles files={relevantFiles} olderTruncated={files.olderTruncated} title={moduleKey === "possession" ? "Supporting Stall Design Files" : "Uploaded Files"} />}

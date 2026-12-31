@@ -1,26 +1,29 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, CalendarClock, Clock3, History } from "lucide-react";
-import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, Table, Td, Th } from "@/components/ui";
+import { Alert, Badge, Card, CardBody, CardHeader, PageHeader } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
 import { formatMoney, snapshotCurrency } from "@/lib/currency";
 import { formatIST } from "@/lib/dates";
 import { MODULE_LABELS, type ModuleKey } from "@/lib/constants";
 import type { ModuleView } from "@/server/services/modules";
 import type { RevisionDoc } from "@/server/models";
+import { RevisionHistoryList } from "@/components/revision-history";
+import type { HistoryLabels } from "@/lib/revision-history";
 
 const DECISION: Record<string, string> = { approved: "approved", changes_requested: "returned for changes", rejected: "rejected" };
 
 interface ModuleChromeProps {
   view: ModuleView;
   description?: ReactNode;
-  revisions: Pick<RevisionDoc, "revision" | "action" | "actorName" | "actorRole" | "reason" | "createdAt">[];
+  revisions: Pick<RevisionDoc, "revision" | "action" | "actorName" | "actorRole" | "reason" | "createdAt" | "data" | "totals">[];
+  revisionLabels?: HistoryLabels;
   children: ReactNode;
   audience: "exhibitor" | "admin";
   eyebrow?: ReactNode;
 }
 
-export function ModuleChrome({ view, description, revisions, children, audience, eyebrow }: ModuleChromeProps) {
+export function ModuleChrome({ view, description, revisions, revisionLabels, children, audience, eyebrow }: ModuleChromeProps) {
   const label = MODULE_LABELS[view.module as ModuleKey];
   const openFlags = view.flags.filter((flag) => !flag.acknowledged);
   const awaitingApproval = view.status === "submitted" && view.requiresApproval;
@@ -61,17 +64,8 @@ export function ModuleChrome({ view, description, revisions, children, audience,
 
       {revisions.length ? <Card className="mt-6 min-w-0 overflow-hidden sm:mt-8">
         <CardHeader title="Revision History" description="Record of submitted revisions and organizer updates." actions={<span className="inline-flex items-center gap-2"><History className="size-4 text-steel" aria-hidden="true" /><Badge tone="neutral">{revisions.length} {revisions.length === 1 ? "Revision" : "Revisions"}</Badge></span>} />
-        <CardBody className="p-0">
-          <Table className="min-w-[720px]" aria-label="Revision history">
-            <thead><tr><Th className="w-24">Revision</Th><Th className="min-w-[160px]">Date (IST)</Th><Th className="min-w-[155px]">Action</Th><Th className="min-w-[130px]">By</Th><Th className="min-w-[180px]">Reason</Th></tr></thead>
-            <tbody>{revisions.map((r) => <tr key={r.revision} className="transition-colors duration-150 hover:bg-mist/40 [&:last-child>td]:border-b-0">
-              <Td className="align-middle"><Badge tone="neutral">V{r.revision}</Badge></Td>
-              <Td className="tabular whitespace-nowrap align-middle text-xs">{formatIST(r.createdAt)}</Td>
-              <Td className="align-middle"><Badge tone={r.action === "admin_edit" ? "info" : "neutral"}>{r.action === "admin_edit" ? "Updated by Organizer" : r.action === "not_required" ? "Not Required" : "Submitted"}</Badge></Td>
-              <Td className="break-words align-middle text-xs font-medium">{r.actorName}</Td>
-              <Td className="max-w-[360px] whitespace-pre-line break-words text-xs leading-relaxed text-steel">{r.reason || "—"}</Td>
-            </tr>)}</tbody>
-          </Table>
+        <CardBody>
+          <RevisionHistoryList subject={view.module as ModuleKey} revisions={revisions} labels={revisionLabels} />
         </CardBody>
       </Card> : null}
     </div>

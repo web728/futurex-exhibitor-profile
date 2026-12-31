@@ -8,6 +8,7 @@ import { Alert, Button, Field, Textarea } from "@/components/ui";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { adminEditModuleAction, notRequiredAction, saveModuleDraftAction, submitModuleAction } from "@/app/actions/portal";
 import { emptyModuleData, type FieldError } from "@/lib/schemas";
+import { FURNITURE_REVISION_LIMIT_MESSAGE } from "@/lib/furniture-revision-limit";
 import type { ModuleKey } from "@/lib/constants";
 import { RECORD_CONFLICT_MESSAGE, requestFailureMessage, snapshotDecision } from "@/lib/record-sync";
 import { publishPortalChange } from "@/components/shell/portal-sync";
@@ -23,6 +24,7 @@ export interface FrameView<T> {
   hasUnsubmittedChanges: boolean;
   draftSavedAt: string | null;
   revision: number;
+  furnitureSubmissionsRemaining?: number;
 }
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: string } | { kind: "error"; message: string };
@@ -78,7 +80,10 @@ export function ModuleFrame<T extends FieldValues>({
   const resetting = React.useRef(false);
   const lastObserved = React.useRef("");
   const applied = React.useRef({ version: view.version, data: JSON.stringify(view.data) });
-  const disabled = mode === "exhibitor" && view.locked;
+  const [localRemaining, setLocalRemaining] = React.useState<number | undefined>();
+  const remaining = mode === "exhibitor" && view.module === "furniture" && view.furnitureSubmissionsRemaining !== undefined ? Math.min(view.furnitureSubmissionsRemaining, localRemaining ?? view.furnitureSubmissionsRemaining) : undefined;
+  const furnitureFinal = remaining === 0;
+  const disabled = mode === "exhibitor" && (view.locked || furnitureFinal);
   const cancelTimer = React.useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
@@ -217,6 +222,7 @@ export function ModuleFrame<T extends FieldValues>({
 
   async function onSubmit() {
     if (mutating.current || conflictRef.current || disabled) return;
+    if (remaining === 1 && !window.confirm("Submit your one-time furniture revision? After this, only the organizer can make further changes.")) return;
     mutating.current = true;
     setBusy(true);
     setMessage(null);
@@ -231,6 +237,7 @@ export function ModuleFrame<T extends FieldValues>({
         // Submit itself increments the version. The next revision must use this value,
         // even before Next.js finishes refreshing the server-rendered page.
         versionRef.current = res.data.version;
+        if (typeof res.data.furnitureSubmissionsRemaining === "number") setLocalRemaining(res.data.furnitureSubmissionsRemaining);
         setMessage({ tone: "ok", text: res.message ?? "Submitted." });
         form.clearErrors();
         publishPortalChange();
@@ -249,7 +256,7 @@ export function ModuleFrame<T extends FieldValues>({
 
   async function onNotRequired() {
     if (mutating.current || conflictRef.current || disabled) return;
-    if (!window.confirm(`Mark this form as "${notRequiredLabel}"? Any entries in your draft will be cleared.`)) return;
+    if (!window.confirm(`Mark this form as "${notRequiredLabel}"? Any entries in your draft will be cleared.${remaining === 1 ? " This uses your final furniture revision." : ""}`)) return;
     mutating.current = true;
     setBusy(true);
     setMessage(null);
@@ -260,6 +267,7 @@ export function ModuleFrame<T extends FieldValues>({
       const res = await notRequiredAction(view.module, versionRef.current);
       if (res.ok) {
         versionRef.current = res.data.version;
+        if (typeof res.data.furnitureSubmissionsRemaining === "number") setLocalRemaining(res.data.furnitureSubmissionsRemaining);
         needsDraft.current = true;
         // Clear the local draft immediately, including furniture's expanded quantity rows.
         const empty = emptyModuleData(view.module as ModuleKey) as unknown as T;
@@ -321,10 +329,16 @@ export function ModuleFrame<T extends FieldValues>({
       data-sync-dirty={unsaved || conflicted}
       className="space-y-6"
     >
+      {remaining !== undefined && !furnitureFinal ? (
+        <Alert tone="info" title="One-Time Revision Only">
+          You may revise Furniture &amp; Fittings only once after your initial submission, before the deadline. Choosing Not Required counts as a submission.
+          {remaining === 1 ? " You have 1 revision remaining. Please verify your quantities before submitting." : ""}
+        </Alert>
+      ) : null}
       {disabled ? (
         <Alert tone="warn">
           <span className="inline-flex items-center gap-1.5 font-semibold">
-            <Lock className="size-4" aria-hidden /> Deadline passed. Contact the organizers to reopen this form.
+            <Lock className="size-4" aria-hidden /> {furnitureFinal ? FURNITURE_REVISION_LIMIT_MESSAGE : "Deadline passed. Contact the organizers to reopen this form."}
           </span>
         </Alert>
       ) : null}

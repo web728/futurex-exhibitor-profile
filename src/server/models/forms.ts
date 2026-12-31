@@ -29,6 +29,7 @@ export interface ModuleSubmissionDoc {
   submitted: Record<string, unknown> | null;
   totals: Record<string, unknown> | null;
   revision: number;
+  furnitureExhibitorSubmissions?: number;
   submittedAt: Date | null;
   firstSubmittedAt: Date | null;
   review: ReviewDoc | null;
@@ -60,6 +61,7 @@ const moduleSubmissionSchema = new Schema<ModuleSubmissionDoc>(
     submitted: { type: Schema.Types.Mixed, default: null },
     totals: { type: Schema.Types.Mixed, default: null },
     revision: { type: Number, default: 0 },
+    furnitureExhibitorSubmissions: { type: Number, min: 0 },
     submittedAt: { type: Date, default: null },
     firstSubmittedAt: { type: Date, default: null },
     review: { type: reviewSchema, default: null },

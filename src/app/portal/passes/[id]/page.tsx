@@ -5,7 +5,9 @@ import { requireExhibitorPage } from "@/server/session";
 import { getCompanyPasses, getPass } from "@/server/services/passes";
 import { plain } from "@/server/action";
 import { AppError } from "@/server/errors";
-import { Alert, PageHeader, buttonVariants } from "@/components/ui";
+import { Revision } from "@/server/models";
+import { RevisionHistoryList } from "@/components/revision-history";
+import { Alert, Card, CardBody, CardHeader, PageHeader, buttonVariants } from "@/components/ui";
 import { PassStatusBadge } from "@/components/status-badge";
 import { PassEditor } from "@/components/pass-editor";
 import { PASS_TYPE_LABELS, PASS_TYPE_PATHS } from "@/lib/constants";
@@ -20,12 +22,17 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
   const actor = await requireExhibitorPage();
   let pass;
   try {
-    pass = plain(await getPass(actor, id));
+    pass = await getPass(actor, id);
   } catch (e) {
     if (e instanceof AppError) notFound();
     throw e;
   }
-  const passes = await getCompanyPasses(actor);
+  const [passes, versions] = await Promise.all([
+    getCompanyPasses(actor),
+    Revision.find({ eventId: pass.eventId, companyId: pass.companyId, subjectType: "pass", subjectId: pass._id })
+      .select("revision createdAt actorName actorRole action data totals reason").sort({ revision: -1 }).lean(),
+  ]);
+  pass = plain(pass);
   const exitClearancePending = pass.type === "exit" && !passes.exitUnlocked;
   const draft = passDraftSchema.parse(pass.draft ?? {}) as PassDraft;
   const entryItems = pass.type === "exit" ? ((passes.entry?.submitted as PassDraft | null)?.items ?? []) : undefined;
@@ -68,6 +75,10 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
       ) : null}
       {exitClearancePending ? <Alert tone="info" className="mb-6" title="Dues clearance pending">You can save and submit your exit pass now. Final approval requires organizer clearance.</Alert> : null}
       <PassEditor key={pass._id.toString()} passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={entryItems} />
+      {versions.length ? <Card className="mt-6">
+        <CardHeader title="Revision History" description="Your previously submitted pass details." />
+        <CardBody><RevisionHistoryList subject="pass" revisions={versions} /></CardBody>
+      </Card> : null}
     </>
   );
 }
