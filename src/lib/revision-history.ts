@@ -130,7 +130,7 @@ export function snapshotRows(subject: HistorySubject, revision: RevisionSnapshot
       break;
     case "pass":
       list(d.items).forEach((item, i) => fields("item:" + i + ".", "Item " + (i + 1) + " · ", obj(item), [["description", "Description"], ["qty", "Quantity"], ["unit", "Unit"], ["serial", "Serial Number"], ["remarks", "Remarks"]]));
-      fields("", "", d, [["driverName", "Driver Name"], ["driverPhone", "Driver Phone"], ["vehicleNumber", "Vehicle Number"], ["reason", "Reason"], ["remarks", "Remarks"]]);
+      fields("", "", d, [["vehicleType", "Vehicle Type"], ["driverName", "Driver Name"], ["driverPhone", "Driver Phone"], ["vehicleNumber", "Vehicle Number"], ["reason", "Reason"], ["remarks", "Remarks"]]);
       break;
   }
   if (subject === "furniture" || subject === "power") {

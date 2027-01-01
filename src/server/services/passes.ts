@@ -9,6 +9,7 @@ import { PASS_TYPE_CODES, PASS_TYPE_LABELS, type PassType } from "@/lib/constant
 import { passDraftSchema, validatePassSubmit, type PassDraft } from "@/lib/schemas";
 import { reconcilePassItems, type PassItem } from "@/lib/calc";
 import { randomToken, safeEqualHex } from "@/server/security/crypto";
+import { MAX_VEHICLE_PASSES, validVehiclePassQuantity, vehiclePassKey, vehicleInventory, type VehiclePassType } from "@/lib/vehicle-passes";
 import { notifyAdmins, notifyCompany } from "./notify";
 
 // ---------------------------------------------------------------------------
@@ -45,8 +46,10 @@ export function verificationPath(pass: Pick<PassDoc, "_id" | "passNumber" | "app
 
 export interface CompanyPasses {
   entry: PassDoc | null;
+  entries: PassDoc[];
   removals: PassDoc[];
   exit: PassDoc | null;
+  exits: PassDoc[];
   clearance: ClearanceDoc | null;
   exitUnlocked: boolean;
 }
@@ -59,6 +62,8 @@ export async function getCompanyPasses(actor: Actor, companyIdInput?: string | n
     Clearance.findOne({ eventId, companyId }).lean<ClearanceDoc>(),
   ]);
   return {
+    entries: passes.filter(p => p.type === "material_entry"),
+    exits: passes.filter(p => p.type === "exit"),
     entry: passes.find((p) => p.type === "material_entry") ?? null,
     removals: passes.filter((p) => p.type === "temporary_removal"),
     exit: passes.find((p) => p.type === "exit") ?? null,
@@ -84,12 +89,12 @@ async function assertCompanyActive(eventId: Types.ObjectId, companyId: Types.Obj
   if (c.status === "cancelled") throw forbidden("This participation has been cancelled.");
 }
 
-async function createPass(actor: Actor, type: PassType, draft: PassDraft): Promise<PassDoc> {
+async function createPass(actor: Actor, type: PassType, draft: PassDraft, slot = 1): Promise<PassDoc> {
   if (actor.role !== "exhibitor") throw forbidden();
   const companyId = resolveCompanyId(actor);
   const eventId = oid(actor.eventId);
   await assertCompanyActive(eventId, companyId);
-  const singletonKey = type === "temporary_removal" ? null : `${companyId.toString()}:${type}`;
+  const singletonKey = type === "temporary_removal" ? null : vehiclePassKey(companyId.toString(), type, slot);
   if (singletonKey) {
     const existing = await Pass.findOne({ eventId, singletonKey }).lean<PassDoc>();
     if (existing) return existing;
@@ -136,9 +141,34 @@ export async function ensureExitPass(actor: Actor) {
   const companyId = resolveCompanyId(actor);
   const eventId = oid(actor.eventId);
   // Preparation is independent of clearance; only approval releases a valid pass.
-  const entry = await Pass.findOne({ eventId, companyId, type: "material_entry" }).lean<PassDoc>();
-  const prefill: PassDraft = { ...emptyDraft(), items: toDraftItems(toItems(entry?.submitted)), vehicleNumber: "", driverName: "", driverPhone: "" };
+  const entries = await Pass.find({ eventId, companyId, type: "material_entry" }).lean<PassDoc[]>();
+  // Preserve the original convenience for a single entry; multiple trucks are allocated manually.
+  const prefill: PassDraft = { ...emptyDraft(), items: entries.length === 1 ? toDraftItems(toItems(entries[0].submitted)) : [] };
   return createPass(actor, "exit", prefill);
+}
+
+/** Ensure a total number of distinct vehicle passes; retrying or double-clicking never duplicates slots. */
+export async function ensureVehiclePasses(actor: Actor, type: VehiclePassType, total: number) {
+  if (actor.role !== "exhibitor") throw forbidden();
+  if (type !== "material_entry" && type !== "exit") throw badRequest("Select entry or exit passes.");
+  if (!validVehiclePassQuantity(total)) throw badRequest(`Choose 1 to ${MAX_VEHICLE_PASSES} vehicle passes.`);
+  const companyId = resolveCompanyId(actor);
+  const eventId = oid(actor.eventId);
+  await assertCompanyActive(eventId, companyId);
+  const existing = await Pass.find({ eventId, companyId, type }).sort({ seq: 1 }).lean<PassDoc[]>();
+  // Quantity is a total, never a deletion or an increment. Each slot has an existing unique index.
+  if (existing.length < total) {
+    if (total === 1 && type === "exit") await ensureExitPass(actor);
+    else {
+      const occupied = new Set(existing.map(p => p.singletonKey));
+      for (let slot = 1, needed = total - existing.length; needed > 0 && slot <= MAX_VEHICLE_PASSES; slot++) {
+        if (occupied.has(vehiclePassKey(companyId.toString(), type, slot))) continue;
+        await createPass(actor, type, emptyDraft(), slot);
+        needed--;
+      }
+    }
+  }
+  return Pass.find({ eventId, companyId, type }).sort({ seq: 1 }).lean<PassDoc[]>();
 }
 
 // ---------------------------------------------------------------------------
@@ -170,8 +200,9 @@ export async function savePassDraft(actor: Actor, passId: string, raw: unknown, 
 
 async function computeWarnings(pass: PassDoc, draft: PassDraft) {
   if (pass.type !== "exit") return [];
-  const entry = await Pass.findOne({ eventId: pass.eventId, companyId: pass.companyId, type: "material_entry" }).lean<PassDoc>();
-  return reconcilePassItems(toItems(entry?.submitted), toItems(draft));
+  const passes = await Pass.find({ eventId: pass.eventId, companyId: pass.companyId, type: { $in: ["material_entry", "exit"] } }).lean<PassDoc[]>();
+  const inventory = vehicleInventory(passes.filter(p => p.type === "material_entry"), passes.filter(p => p.type === "exit"), pass._id.toString());
+  return reconcilePassItems(toItems({ ...emptyDraft(), items: inventory.entryItems }), toItems({ ...draft, items: [...inventory.otherExitItems, ...draft.items] }));
 }
 
 /** Reconcile the submitted exit revision against the latest submitted entry list. */

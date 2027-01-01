@@ -12,6 +12,7 @@ import { PassStatusBadge } from "@/components/status-badge";
 import { PassEditor } from "@/components/pass-editor";
 import { PASS_TYPE_LABELS, PASS_TYPE_PATHS } from "@/lib/constants";
 import { formatIST } from "@/lib/dates";
+import { vehicleInventory } from "@/lib/vehicle-passes";
 import { passDraftSchema, type PassDraft } from "@/lib/schemas";
 
 export const metadata: Metadata = { title: "Pass" };
@@ -35,7 +36,7 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
   pass = plain(pass);
   const exitClearancePending = pass.type === "exit" && !passes.exitUnlocked;
   const draft = passDraftSchema.parse(pass.draft ?? {}) as PassDraft;
-  const entryItems = pass.type === "exit" ? ((passes.entry?.submitted as PassDraft | null)?.items ?? []) : undefined;
+  const inventory = pass.type === "exit" ? vehicleInventory(passes.entries, passes.exits, pass._id.toString()) : undefined;
   return (
     <>
       <PageHeader
@@ -74,7 +75,7 @@ export default async function PassPage({ params }: { params: Promise<{ id: strin
         </Alert>
       ) : null}
       {exitClearancePending ? <Alert tone="info" className="mb-6" title="Dues clearance pending">You can save and submit your exit pass now. Final approval requires organizer clearance.</Alert> : null}
-      <PassEditor key={pass._id.toString()} passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={entryItems} />
+      <PassEditor key={pass._id.toString()} passId={pass._id.toString()} type={pass.type} initial={draft} docVersion={pass.docVersion} version={pass.version} entryItems={inventory?.entryItems} otherExitItems={inventory?.otherExitItems} />
       {versions.length ? <Card className="mt-6">
         <CardHeader title="Revision History" description="Your previously submitted pass details." />
         <CardBody><RevisionHistoryList subject="pass" revisions={versions} /></CardBody>

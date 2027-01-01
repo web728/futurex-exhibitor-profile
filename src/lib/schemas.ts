@@ -383,6 +383,7 @@ export type PassItemDraft = z.infer<typeof passItemSchema>;
 
 export const passDraftSchema = z.object({
   items: z.array(passItemSchema).max(200).default([]),
+  vehicleType: z.enum(["", "Truck", "Car", "Van", "Tempo / Pickup", "Other"]).default(""),
   driverName: optStr(120),
   driverPhone: optStr(25),
   vehicleNumber: optStr(30),

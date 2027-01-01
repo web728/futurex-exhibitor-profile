@@ -3,6 +3,7 @@ import { Pass } from "@/server/models";
 import {
   createRemovalPass,
   ensureEntryPass,
+  ensureVehiclePasses,
   ensureExitPass,
   getCompanyPasses,
   passToken,
@@ -42,7 +43,7 @@ function qrParts(path: string) {
 }
 
 describe("pass numbering", () => {
-  it("assigns unique numbers under concurrency and one entry pass per company", async () => {
+  it("assigns unique numbers under concurrency and retains the original first pass", async () => {
     const companies = await Promise.all(Array.from({ length: 12 }, () => makeExhibitor(admin)));
     const passes = await Promise.all(companies.map((c) => ensureEntryPass(c)));
     const numbers = passes.map((p) => p.passNumber);
@@ -161,5 +162,51 @@ describe("exit pass", () => {
     await setClearance(admin, e.companyId!, "exitReleased", true);
     await reviewPass(admin, exit._id.toString(), "approved", 1, "");
     expect((await Pass.findById(exit._id).lean())!.warnings).toEqual([]);
+  });
+});
+
+describe("multiple vehicle passes", () => {
+  it("keeps the original pass and ensures a retry-safe distinct total for entry and exit", async () => {
+    const e = await makeExhibitor(admin);
+    const original = await ensureEntryPass(e);
+    await submitted(e, original._id.toString(), { items, vehicleType: "Truck", vehicleNumber: "OD02AB1234" });
+    await reviewPass(admin, original._id.toString(), "approved", 1, "");
+    const before = (await Pass.findById(original._id).lean())!;
+    const qr = qrParts(verificationPath(before)!);
+    await Promise.all([ensureVehiclePasses(e, "material_entry", 3), ensureVehiclePasses(e, "material_entry", 3)]);
+    const all = await getCompanyPasses(e);
+    expect(all.entries).toHaveLength(3);
+    expect(new Set(all.entries.map(p => p.passNumber)).size).toBe(3);
+    expect(all.entries[0]._id.toString()).toBe(original._id.toString());
+    expect(all.entries[0].status).toBe("approved");
+    expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(true);
+    expect((await ensureVehiclePasses(e, "material_entry", 1))).toHaveLength(3);
+    const exits = await ensureVehiclePasses(e, "exit", 2);
+    expect(exits).toHaveLength(2);
+    expect(exits.every(p => p.draft.items.length === 0)).toBe(true);
+    await expect(ensureVehiclePasses(e, "exit", 51)).rejects.toThrow();
+    await expect(ensureVehiclePasses(admin, "exit", 2)).rejects.toThrow();
+  });
+
+  it("reconciles split loads across vehicles and revokes every approved exit on withdrawal", async () => {
+    const e = await makeExhibitor(admin);
+    const entries = await ensureVehiclePasses(e, "material_entry", 2);
+    const exits = await ensureVehiclePasses(e, "exit", 2);
+    await submitted(e, entries[0]._id.toString(), { items: [items[0]], vehicleType: "Truck" });
+    await submitted(e, entries[1]._id.toString(), { items: [items[1]], vehicleType: "Car" });
+    await submitted(e, exits[0]._id.toString(), { items: [items[0]], vehicleType: "Truck" });
+    const result = await submitted(e, exits[1]._id.toString(), { items: [items[1]], vehicleType: "Car" });
+    expect(result.warnings).toEqual([]);
+    await setClearance(admin, e.companyId!, "organizerDues", true);
+    await setClearance(admin, e.companyId!, "contractorDues", true);
+    await setClearance(admin, e.companyId!, "exitReleased", true);
+    for (const exit of exits) await reviewPass(admin, exit._id.toString(), "approved", 1, "");
+    const approved = (await getCompanyPasses(e)).exits;
+    const qrs = approved.map(p => qrParts(verificationPath(p)!));
+    expect(new Set(qrs.map(q => q.n)).size).toBe(2);
+    for (const qr of qrs) expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(true);
+    await setClearance(admin, e.companyId!, "organizerDues", false, "Correction");
+    expect((await getCompanyPasses(e)).exits.every(p => p.status === "revoked")).toBe(true);
+    for (const qr of qrs) expect((await verifyPass(admin, qr.n, qr.v, qr.t)).valid).toBe(false);
   });
 });

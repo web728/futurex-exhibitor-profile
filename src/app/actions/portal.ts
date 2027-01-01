@@ -7,7 +7,7 @@ import { badRequest } from "@/server/errors";
 import { adminEditModule, markNotRequired, saveDraft, submitModule } from "@/server/services/modules";
 import { saveStall, setCommsOptOut, setMarketingConsent, updateProfile } from "@/server/services/profile";
 import { markNotificationsRead } from "@/server/services/notify";
-import { createRemovalPass, ensureEntryPass, ensureExitPass, savePassDraft, submitPass } from "@/server/services/passes";
+import { createRemovalPass, ensureEntryPass, ensureExitPass, ensureVehiclePasses, savePassDraft, submitPass } from "@/server/services/passes";
 import type { ProfileInput, StallInput } from "@/lib/schemas";
 
 function mod(m: string): ModuleKey {
@@ -76,6 +76,15 @@ export async function createPassAction(type: "material_entry" | "temporary_remov
     return { id: p._id.toString() };
   });
   if (res.ok) revalidatePath("/portal/passes");
+  return res;
+}
+
+export async function ensureVehiclePassesAction(type: "material_entry" | "exit", total: number) {
+  const res = await run(async actor => {
+    const passes = await ensureVehiclePasses(actor, type, total);
+    return { count: passes.length };
+  });
+  if (res.ok) revalidatePath("/portal/passes", "layout");
   return res;
 }
 

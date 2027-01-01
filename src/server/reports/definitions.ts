@@ -585,7 +585,7 @@ export const REPORTS: ReportDefinition[] = [
           status: p.status,
           approved: p.approvedAt ? `${formatIST(p.approvedAt)} by ${p.approvedByName}` : "",
           items: v?.items?.length ?? 0,
-          vehicle: [v?.vehicleNumber, v?.driverName, v?.driverPhone].filter(Boolean).join(" · "),
+          vehicle: [v?.vehicleType, v?.vehicleNumber, v?.driverName, v?.driverPhone].filter(Boolean).join(" · "),
           reason: v?.reason ?? "",
           warnings: (p.warnings ?? []).length,
           exit: p.type === "exit" ? (cl?.exitReleased?.value ? "Released" : "Locked") : "",

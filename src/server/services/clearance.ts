@@ -308,16 +308,16 @@ export async function setClearance(
     withdrawExit ||
     (value && field === "exitReleased" && !current.exitReleased?.value)
   ) {
-    const exit = await Pass.findOne({
+    const exits = await Pass.find({
       eventId,
       companyId: cid,
       type: "exit",
       status: "approved",
     }).lean();
 
-    if (exit) {
+    for (const exit of exits) {
       await revokePass(actor, String(exit._id), internalReason);
-      dependent.push("Approved Exit Gate Pass");
+      dependent.push(`Approved Exit Gate Pass ${exit.passNumber}`);
     }
   }
 

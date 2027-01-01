@@ -101,7 +101,7 @@ export default async function ExhibitorDetail({ params }: { params: Promise<{ co
   const shell = stall ? shellFacilities(stall.areaSqm, config.shellBands, stall.shellAllocation) : null;
   const now = new Date();
   const activeUnlocks = unlocks.filter((u) => !u.revokedAt && u.expiresAt > now);
-  const passList = [passes.entry, ...passes.removals, passes.exit].filter((p): p is NonNullable<typeof p> => !!p);
+  const passList = [...passes.entries, ...passes.removals, ...passes.exits];
 
   return (
     <div className="min-w-0">

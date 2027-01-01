@@ -287,7 +287,7 @@ export default async function AdminPassPage({
         {warnings.length ? (
           <Alert
             tone="warn"
-            title="Differences from Material Entry Pass"
+            title="Company-wide Material Entry / Exit Differences"
           >
             <ul className="mt-2 space-y-2.5">
               {warnings.map((warning, index) => (
@@ -487,6 +487,7 @@ export default async function AdminPassPage({
                       "Reason",
                       data?.reason || "—",
                     ],
+                    ["Vehicle Type", data?.vehicleType || "—"],
                     [
                       "Vehicle Number",
                       data?.vehicleNumber || "—",

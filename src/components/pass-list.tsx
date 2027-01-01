@@ -117,6 +117,9 @@ export function PassTable({
                       </span>
 
                       <span className="mt-1 flex items-center gap-1 text-[10px] font-medium leading-snug text-steel">
+                        {[(pass.submitted ?? pass.draft)?.vehicleType, (pass.submitted ?? pass.draft)?.vehicleNumber].filter(Boolean).join(" · ") || "Vehicle details pending"}
+                      </span>
+                      <span className="mt-1 flex items-center gap-1 text-[10px] font-medium leading-snug text-steel">
                         Open Pass
 
                         <ArrowUpRight

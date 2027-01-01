@@ -14,11 +14,14 @@ interface ExitDocument {
   approvedAt: Date | null;
 }
 
-export function OfficialDocuments({ documents, exitPass }: { documents: IssuedDocument[]; exitPass: ExitDocument | null }) {
-  const exitAvailable = exitPass?.status === "approved";
+export function OfficialDocuments({ documents, exitPasses }: { documents: IssuedDocument[]; exitPasses: ExitDocument[] }) {
+
   const entries = [
     ...documents.map(d => ({ ...d, name: NAMES[d.kind], href: `/api/documents/${d.kind}`, pendingHref: d.kind === "possession" ? "/portal/possession" : null, pendingText: d.kind === "possession" ? "Open Authorization Form" : "Awaiting organizer release", status: d.available ? "Issued" : "Pending" })),
-    { kind: "exit", name: "Exit Gate Pass", available: exitAvailable, number: exitPass ? `${exitPass.number}${exitPass.version ? ` · V${exitPass.version}` : ""}` : null, issuedAt: exitPass?.approvedAt ?? null, href: exitPass ? `/api/passes/${exitPass.id}/pdf` : "", pendingHref: "/portal/passes/exit", pendingText: exitPass ? "Open Exit Gate Pass" : "Prepare Exit Gate Pass", status: exitAvailable ? "Approved" : exitPass?.status === "submitted" ? "Awaiting approval" : exitPass?.status === "revoked" ? "Revoked" : exitPass?.status === "changes_requested" ? "Changes requested" : exitPass?.status === "rejected" ? "Rejected" : "Pending" },
+    ...(exitPasses.length ? exitPasses : [null]).map(exitPass => {
+      const exitAvailable = exitPass?.status === "approved";
+      return { kind: exitPass ? `exit-${exitPass.id}` : "exit", name: "Exit Gate Pass", available: exitAvailable, number: exitPass ? `${exitPass.number}${exitPass.version ? ` · V${exitPass.version}` : ""}` : null, issuedAt: exitPass?.approvedAt ?? null, href: exitPass ? `/api/passes/${exitPass.id}/pdf` : "", pendingHref: exitPass ? `/portal/passes/${exitPass.id}` : "/portal/passes/exit", pendingText: exitPass ? "Open Exit Gate Pass" : "Prepare Exit Gate Pass", status: exitAvailable ? "Approved" : exitPass?.status === "submitted" ? "Awaiting approval" : exitPass?.status === "revoked" ? "Revoked" : exitPass?.status === "changes_requested" ? "Changes requested" : exitPass?.status === "rejected" ? "Rejected" : "Pending" };
+    }),
   ];
   return (
     <section id="official-documents" aria-labelledby="official-documents-title" className="scroll-mt-6 space-y-4">

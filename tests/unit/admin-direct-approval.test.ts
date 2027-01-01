@@ -10,7 +10,7 @@ vi.mock("@/server/models", () => ({
   Company: { findOne: db.company, exists: db.exists }, Stall: { findOne: db.stall },
   Clearance: { findOne: db.clearance, updateOne: db.updateClearance },
   ModuleSubmission: { findOne: db.submission, updateOne: db.updateSubmission, findOneAndUpdate: db.resetPossession },
-  Pass: { findOne: db.exitPass },
+  Pass: { find: db.exitPass },
   Approval: { create: db.approval }, CatalogueItem: {}, FormUnlock: {}, Revision: {}, Counter: {}, Event: {},
 }));
 vi.mock("@/server/services/event", () => ({ getConfig: vi.fn().mockResolvedValue({}) }));
@@ -44,7 +44,7 @@ beforeEach(() => {
   db.updateClearance.mockResolvedValue({ matchedCount: 1 });
   db.updateSubmission.mockResolvedValue({ matchedCount: 1 });
   db.resetPossession.mockReturnValue(lean(null));
-  db.exitPass.mockReturnValue(lean(null));
+  db.exitPass.mockReturnValue(lean([]));
 });
 
 describe("direct admin approvals", () => {
@@ -105,13 +105,16 @@ describe("withdrawal correction", () => {
     expect(db.notify).toHaveBeenCalledWith(eventId, companyId, expect.objectContaining({ title: "Exhibitor Payment Clearance Withdrawn", body: expect.stringContaining("Approved by mistake") }));
     expect(db.notifyAdmins).toHaveBeenCalledWith(eventId, expect.objectContaining({ email: false, companyId }));
   });
-  it("withdraws dependent exit release and revokes an approved exit pass", async () => {
+  it("withdraws dependent exit release and revokes every approved exit pass", async () => {
     const admin = actor("admin");
     db.clearance.mockReturnValue(lean({ _id: recordId, version: 2, organizerDues: { value: true }, exitReleased: { value: true } }));
-    db.exitPass.mockReturnValue(lean({ _id: recordId }));
+    const secondId = new Types.ObjectId();
+    db.exitPass.mockReturnValue(lean([{ _id: recordId, passNumber: "EX-1" }, { _id: secondId, passNumber: "EX-2" }]));
     await setClearance(admin, String(companyId), "organizerDues", false, "Dues pending");
     expect(db.updateClearance.mock.calls[0][1].$set).toMatchObject({ "organizerDues.value": false, "exitReleased.value": false });
     expect(db.revokeExit).toHaveBeenCalledWith(admin, String(recordId), "Dues pending");
+    expect(db.revokeExit).toHaveBeenCalledWith(admin, String(secondId), "Dues pending");
+    expect(db.revokeExit).toHaveBeenCalledTimes(2);
   });
   it("can send a correction for a previously withdrawn payment but not for an approved one", async () => {
     const admin = actor("admin");

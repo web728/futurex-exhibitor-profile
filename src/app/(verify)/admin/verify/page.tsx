@@ -278,6 +278,11 @@ export default async function VerifyPage({
                             ] as [string, string][])
                           : []),
 
+                        ...(result.valid ? ([
+                          ["Vehicle Type", result.pass.submitted?.vehicleType || "—"],
+                          ["Vehicle Number", result.pass.submitted?.vehicleNumber || "—"],
+                          ["Driver", [result.pass.submitted?.driverName, result.pass.submitted?.driverPhone].filter(Boolean).join(" · ") || "—"],
+                        ] as [string, string][]) : []),
                         [
                           "Approved At",
                           result.pass.approvedAt

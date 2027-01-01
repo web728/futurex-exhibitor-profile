@@ -56,6 +56,7 @@ export async function renderPassPdf(pass: PassDoc): Promise<Buffer> {
     ["Exhibitor", companyName(company)],
     ["Stall", stallText(stall)],
     ...(pass.type === "temporary_removal" ? ([["Reason for Removal", data?.reason ?? ""]] as [string, string][]) : []),
+    ["Vehicle Type", data?.vehicleType || "—"],
     ["Vehicle Number", data?.vehicleNumber || "—"],
     ["Driver", [data?.driverName, data?.driverPhone].filter(Boolean).join(" · ") || "—"],
     ["Approved", approved ? formatIST(pass.approvedAt) : "—"],
@@ -75,7 +76,7 @@ export async function renderPassPdf(pass: PassDoc): Promise<Buffer> {
     { title: "Items", fontSize: 8.5 },
   );
   if (pass.type === "exit" && pass.warnings?.length) {
-    const KIND: Record<string, string> = { missing_on_exit: "Not on exit pass", quantity_differs: "Quantity differs", not_on_entry: "Not on entry pass" };
+    const KIND: Record<string, string> = { missing_on_exit: "Not on exit passes", quantity_differs: "Quantity differs", not_on_entry: "Not on entry passes" };
     drawTable(
       doc,
       [
@@ -85,7 +86,7 @@ export async function renderPassPdf(pass: PassDoc): Promise<Buffer> {
         { key: "exitQty", header: "Exit Qty", width: 1, align: "right" },
       ],
       pass.warnings.map((w) => ({ ...w, kind: KIND[w.kind] ?? w.kind })),
-      { title: "Reviewed Differences from Material Entry Pass" },
+      { title: "Reviewed Company-wide Entry / Exit Differences" },
     );
   }
 doc.moveDown(0.8);

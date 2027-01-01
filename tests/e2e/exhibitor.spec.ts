@@ -83,7 +83,10 @@ test.describe("exhibitor portal", () => {
     await login(page, USERS.shell);
     await page.goto("/portal/passes/exit");
     await expect(page.getByText("Dues clearance pending")).toBeVisible();
-    await page.getByRole("button", { name: "Prepare Exit Gate Pass" }).click();
+    await page.getByLabel("Total passes required").fill("2");
+    await page.getByRole("button", { name: "Create 2 new passes" }).click();
+    await expect(page.getByText("2 passes created", { exact: false })).toBeVisible();
+    await page.getByRole("link", { name: /Open Pass/ }).first().click();
     await expect(page).toHaveURL(/\/portal\/passes\/[a-f0-9]{24}$/);
     await page.getByLabel("Item 1 description", { exact: true }).fill("Display pump");
     await page.getByLabel("Item 1 quantity", { exact: true }).fill("1");

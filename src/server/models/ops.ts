@@ -12,7 +12,7 @@ export interface PassDoc {
   eventId: Types.ObjectId;
   companyId: Types.ObjectId;
   type: PassType;
-  /** `<companyId>:<type>` for one-per-company pass types, null for temporary removal passes. */
+  /** `<companyId>:<type>` for the original vehicle pass; additional slots append :vehicle:<number>. Null for temporary removal. */
   singletonKey: string | null;
   passNumber: string;
   seq: number;

@@ -39,6 +39,7 @@ import {
   Button,
   Field,
   Input,
+  Select,
   Table,
   Td,
   Textarea,
@@ -96,6 +97,7 @@ interface PassEditorProps {
   version: number;
   readOnly?: boolean;
   entryItems?: PassDraft["items"];
+  otherExitItems?: PassDraft["items"];
 }
 
 function toItems(
@@ -128,9 +130,11 @@ function savedTime() {
 function ExitWarnings({
   control,
   entryItems,
+  otherExitItems,
 }: {
   control: Control<PassDraft>;
   entryItems: PassDraft["items"];
+  otherExitItems: PassDraft["items"];
 }) {
   const items = useWatch({
     control,
@@ -139,7 +143,7 @@ function ExitWarnings({
 
   const warnings = reconcilePassItems(
     toItems(entryItems),
-    toItems(items),
+    toItems([...otherExitItems, ...items]),
   );
 
   if (!warnings.length) return null;
@@ -147,7 +151,7 @@ function ExitWarnings({
   return (
     <Alert
       tone="warn"
-      title="Differences from Material Entry Pass"
+      title="Company-wide Material Entry / Exit Differences"
     >
       <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-relaxed sm:text-sm">
         {warnings.map((warning, index) => (
@@ -156,13 +160,13 @@ function ExitWarnings({
               ? `"${warning.description}" (${warning.entryQty}) is missing`
               : warning.kind === "quantity_differs"
                 ? `"${warning.description}": entry ${warning.entryQty}, exit ${warning.exitQty}`
-                : `"${warning.description}" (${warning.exitQty}) was not on the entry pass`}
+                : `"${warning.description}" (${warning.exitQty}) was not on the entry passes`}
           </li>
         ))}
       </ul>
 
       <p className="mt-3 text-xs font-medium leading-relaxed">
-        The organizers will review these differences.
+        Totals include the other submitted or approved exit passes. Remaining goods may leave on another vehicle; the organizers will review these differences.
       </p>
     </Alert>
   );
@@ -250,6 +254,7 @@ export function PassEditor({
   version,
   readOnly = false,
   entryItems,
+  otherExitItems = [],
 }: PassEditorProps) {
   const router = useRouter();
 
@@ -944,12 +949,21 @@ export function PassEditor({
             </h3>
 
             <p className="mt-1 text-xs leading-relaxed text-steel">
-              Enter vehicle and driver information,
-              if available.
+              Enter information for this vehicle or trip only. Other vehicles must have separate passes.
             </p>
           </div>
 
           <div className="grid min-w-0 gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            <Field label="Vehicle Type" htmlFor="vehicleType" error={err("vehicleType")}>
+              <Select id="vehicleType" {...register("vehicleType")}>
+                <option value="">Select vehicle type</option>
+                <option value="Truck">Truck</option>
+                <option value="Car">Car</option>
+                <option value="Van">Van</option>
+                <option value="Tempo / Pickup">Tempo / Pickup</option>
+                <option value="Other">Other</option>
+              </Select>
+            </Field>
             <Field
               label="Vehicle Number"
               htmlFor="veh"
@@ -999,6 +1013,7 @@ export function PassEditor({
         <ExitWarnings
           control={control}
           entryItems={entryItems}
+          otherExitItems={otherExitItems}
         />
       ) : null}
 
