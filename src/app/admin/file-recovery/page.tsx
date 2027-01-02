@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { randomUUID } from "node:crypto";
 import { requireAdminPage } from "@/server/session";
 import { listRecoveryCompanies } from "@/server/services/file-recovery";
 import { sendRecoveryRequestAction } from "@/app/actions/file-recovery";
@@ -24,6 +25,7 @@ export default async function FileRecoveryAdmin() {
       <CardHeader title="Select affected exhibitors" actions={<Link className={buttonVariants({ variant: "outline", size: "sm" })} href="/admin/communications?template=file-recovery#delivery-log">Delivery Log</Link>}/>
       <CardBody>
         <ActionForm action={sendRecoveryRequestAction} confirm="Recheck and send a recovery request only to selected affected exhibitors? Locked affected forms may reopen for 48 hours.">
+          <input type="hidden" name="requestId" value={randomUUID()} />
           <RecoveryComposer rows={rows} />
         </ActionForm>
       </CardBody>

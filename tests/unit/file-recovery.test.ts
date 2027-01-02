@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { recoveryCandidates } from "@/lib/file-recovery";
 import type { Actor } from "@/server/actor";
 
 const mocks = vi.hoisted(() => ({
   companies: vi.fn(), companyExists: vi.fn(), stalls: vi.fn(), stall: vi.fn(), submissions: vi.fn(), submission: vi.fn(),
-  assets: vi.fn(), asset: vi.fn(), memberships: vi.fn(), membership: vi.fn(), users: vi.fn(), user: vi.fn(), notify: vi.fn(),
+  assets: vi.fn(), asset: vi.fn(), memberships: vi.fn(), membership: vi.fn(), users: vi.fn(), user: vi.fn(), notify: vi.fn(), outboxExists: vi.fn(),
   size: vi.fn(), put: vi.fn(), upload: vi.fn(), updateSubmission: vi.fn(), revision: vi.fn(), notifyAdmins: vi.fn(), notifyDepartment: vi.fn(), enqueue: vi.fn(), kick: vi.fn(), audit: vi.fn(), rate: vi.fn(), unlock: vi.fn(), lock: vi.fn(),
 }));
 vi.mock("@/server/models", () => ({
   Company: { find: mocks.companies, exists: mocks.companyExists }, Stall: { find: mocks.stalls, findOne: mocks.stall },
   ModuleSubmission: { find: mocks.submissions, findOne: mocks.submission, updateOne: mocks.updateSubmission }, Revision: { create: mocks.revision }, Asset: { find: mocks.assets, findOne: mocks.asset },
-  Membership: { find: mocks.memberships, exists: mocks.membership }, User: { find: mocks.users, exists: mocks.user }, Notification: { updateOne: mocks.notify },
+  Membership: { find: mocks.memberships, exists: mocks.membership }, User: { find: mocks.users, exists: mocks.user }, Notification: { updateOne: mocks.notify }, Outbox: { exists: mocks.outboxExists },
 }));
 vi.mock("@/server/storage", () => ({ getStorage: () => ({ size: mocks.size, put: mocks.put }), isMissingStorageObject: (e: { code?: string }) => e.code === "ENOENT" }));
 vi.mock("@/server/services/modules", () => ({
@@ -51,7 +51,7 @@ beforeEach(() => {
   mocks.memberships.mockReturnValue(query(memberships)); mocks.membership.mockResolvedValue(true);
   mocks.users.mockReturnValue(query(users)); mocks.user.mockResolvedValue(true);
   mocks.size.mockImplementation(async (key: string) => { if (key.endsWith("0.png")) throw missing(); if (key.endsWith("3.png")) throw new Error("outage"); return original.length; });
-  mocks.put.mockResolvedValue(undefined); mocks.upload.mockResolvedValue({ _id: id() }); mocks.updateSubmission.mockResolvedValue({ matchedCount: 1 }); mocks.enqueue.mockResolvedValue(true); mocks.notify.mockResolvedValue({});
+  mocks.outboxExists.mockResolvedValue(null); mocks.put.mockResolvedValue(undefined); mocks.upload.mockResolvedValue({ _id: id() }); mocks.updateSubmission.mockResolvedValue({ matchedCount: 1 }); mocks.enqueue.mockResolvedValue(true); mocks.notify.mockResolvedValue({});
   mocks.lock.mockResolvedValue({ locked: true }); mocks.unlock.mockResolvedValue({});
 });
 
@@ -86,6 +86,32 @@ describe("missing file recovery", () => {
     expect(mocks.enqueue.mock.calls[0][0].text).toContain("Directory and Marketing");
     expect(mocks.enqueue.mock.calls[0][0].text).not.toContain("Company logo");
     expect(mocks.enqueue.mock.calls[0][0].text).not.toContain("Brochure");
+  });
+  it("permits two intentional reminders on the same day with separate request IDs, while retries reuse the same key", async () => {
+    const first = randomUUID(), second = randomUUID();
+    await sendRecoveryRequests(admin, [allIds[0]], "missing", first);
+    await sendRecoveryRequests(admin, [allIds[0]], "missing", second);
+    const a = mocks.enqueue.mock.calls[0][0], b = mocks.enqueue.mock.calls[1][0];
+    expect(a.idempotencyKey).not.toBe(b.idempotencyKey);
+    expect(a.idempotencyKey).toContain(first);
+    expect(b.idempotencyKey).toContain(second);
+    expect(await recoveryRequestStillNeeded(a)).toBe(true);
+    expect(await recoveryRequestStillNeeded(b)).toBe(true);
+    mocks.enqueue.mockResolvedValueOnce(false);
+    expect((await sendRecoveryRequests(admin, [allIds[0]], "missing", second)).duplicates).toBe(1);
+    expect(mocks.enqueue.mock.calls[2][0].idempotencyKey).toBe(b.idempotencyKey);
+  });
+  it("keeps legacy queued messages valid and avoids a second pending message", async () => {
+    await sendRecoveryRequests(admin, [allIds[0]], "missing");
+    const msg = mocks.enqueue.mock.calls[0][0];
+    const parts = msg.idempotencyKey.split(":");
+    parts[4] = "2027-01-02";
+    expect(await recoveryRequestStillNeeded({ ...msg, idempotencyKey: parts.join(":") })).toBe(true);
+    mocks.outboxExists.mockResolvedValueOnce({ _id: id() });
+    const result = await sendRecoveryRequests(admin, [allIds[0]], "missing");
+    expect(result).toMatchObject({ queued: 0, pending: 1 });
+    expect(mocks.enqueue).toHaveBeenCalledTimes(1);
+    expect(mocks.kick).toHaveBeenCalledTimes(2);
   });
   it("skips a delayed email when the original was recovered", async () => {
     await sendRecoveryRequests(admin, [allIds[0]], "missing");

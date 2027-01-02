@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { Asset, Company, ModuleSubmission, Revision, Notification, Membership, Stall, User, type AssetDoc, type CompanyDoc, type ModuleSubmissionDoc, type StallDoc } from "@/server/models";
+import { createHash, randomUUID } from "node:crypto";
+import { Asset, Company, ModuleSubmission, Revision, Notification, Outbox, Membership, Stall, User, type AssetDoc, type CompanyDoc, type ModuleSubmissionDoc, type StallDoc } from "@/server/models";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
 import { AppError, badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { getStorage, isMissingStorageObject } from "@/server/storage";
@@ -98,13 +98,13 @@ export async function listMyRecovery(actor: Actor) {
 }
 
 const title = "Action required: Upload missing exhibition files";
-const day = () => new Date().toISOString().slice(0, 10);
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fingerprintFor = (issues: RecoveryIssue[]) => createHash("sha256").update(JSON.stringify(issues.map(i => [i.module, i.kind, i.assetId, i.state]).sort())).digest("hex").slice(0, 24);
 
 /** A request can sit in the outbox. Recheck its recipient and exact issue set before sending. */
 export async function recoveryRequestStillNeeded(message: { eventId: unknown; companyId: unknown; userId: unknown; to: string; idempotencyKey: string }): Promise<boolean> {
   const eventId = String(message.eventId), companyId = String(message.companyId), userId = String(message.userId);
-  const match = /^file-recovery:([a-f0-9]{24}):([a-f0-9]{24}):([a-f0-9]{24}):\d{4}-\d{2}-\d{2}:([a-f0-9]{24})$/i.exec(message.idempotencyKey);
+  const match = /^file-recovery:([a-f0-9]{24}):([a-f0-9]{24}):([a-f0-9]{24}):(?:\d{4}-\d{2}-\d{2}|[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}):([a-f0-9]{24})$/i.exec(message.idempotencyKey);
   if (!match || match[1] !== eventId || match[2] !== companyId || match[3] !== userId) return false;
   const [membership, user] = await Promise.all([
     Membership.exists({ eventId: oid(eventId), companyId: oid(companyId), userId: oid(userId) }),
@@ -123,8 +123,9 @@ export async function recoveryRequestStillNeeded(message: { eventId: unknown; co
 }
 
 /** Explicit admin send only. Re-check the selected companies at send time, not the stale rendered table. */
-export async function sendRecoveryRequests(actor: Actor, companyIds: string[], filter: RecoveryFilter) {
+export async function sendRecoveryRequests(actor: Actor, companyIds: string[], filter: RecoveryFilter, requestId: string = randomUUID()) {
   assertAdmin(actor);
+  if (!REQUEST_ID.test(requestId)) throw badRequest("Reload Missing Files Recovery and try again.");
   if (!["missing", "pending", "all"].includes(filter)) throw badRequest("Unknown recovery filter.");
   const unique = [...new Set(companyIds)];
   if (!unique.length || unique.length > MAX_COMPANIES) throw badRequest("Select between 1 and 500 exhibitors.");
@@ -136,7 +137,7 @@ export async function sendRecoveryRequests(actor: Actor, companyIds: string[], f
   const users = await User.find({ _id: { $in: memberships.map(m => m.userId) }, role: "exhibitor", status: { $ne: "deactivated" } }).lean();
   const userMap = new Map(users.map(u => [String(u._id), u]));
   const config = targets.length ? await getConfig(actor.eventId) : null;
-  let queued = 0, companiesQueued = 0, duplicates = 0, noAccount = 0, failed = 0;
+  let queued = 0, companiesQueued = 0, duplicates = 0, pending = 0, noAccount = 0, failed = 0;
   for (const row of targets) {
     const usersForCompany = [...new Set(memberships.filter(m => String(m.companyId) === row.companyId).map(m => String(m.userId)))].map(id => userMap.get(id)).filter(u => !!u);
     if (!usersForCompany.length) { noAccount++; continue; }
@@ -157,7 +158,14 @@ export async function sendRecoveryRequests(actor: Actor, companyIds: string[], f
         }
       }
       for (const user of usersForCompany) {
-        const key = `file-recovery:${eventId}:${row.companyId}:${user._id}:${day()}:${fingerprint}`;
+        const prefix = `file-recovery:${eventId}:${row.companyId}:${user._id}:`;
+        // A new explicit send can resend a previously delivered or failed reminder.
+        // An identical pending/processing email should finish rather than be duplicated.
+        const existing = await Outbox.exists({ eventId, companyId: oid(row.companyId), userId: user._id,
+          template: "file-recovery", channel: "email", to: user.email, status: { $in: ["pending", "processing"] },
+          idempotencyKey: { $regex: `^${prefix}[^:]+:${fingerprint}$` } });
+        if (existing) { pending++; continue; }
+        const key = `${prefix}${requestId.toLowerCase()}:${fingerprint}`;
         const added = await enqueue({ channel: "email", to: user.email, subject: title, text, html, category: "transactional", template: "file-recovery", idempotencyKey: key, eventId, companyId: row.companyId, userId: user._id });
         if (added) { queued++; newlyQueued++; } else duplicates++;
         await Notification.updateOne({ idempotencyKey: key }, { $setOnInsert: { eventId, userId: user._id, companyId: oid(row.companyId), title, body, link: "/portal/file-recovery", readAt: null, idempotencyKey: key } }, { upsert: true });
@@ -169,8 +177,8 @@ export async function sendRecoveryRequests(actor: Actor, companyIds: string[], f
     }
     if (newlyQueued) companiesQueued++;
   }
-  if (queued) await kickOutbox();
-  return { queued, companiesQueued, duplicates, noAccount, failed, skipped: unique.length - targets.length, storageErrors };
+  if (queued || pending) await kickOutbox();
+  return { queued, companiesQueued, duplicates, pending, noAccount, failed, skipped: unique.length - targets.length, storageErrors };
 }
 
 /** Recover a missing submitted attachment. A new file gets its own asset ID and revision. */

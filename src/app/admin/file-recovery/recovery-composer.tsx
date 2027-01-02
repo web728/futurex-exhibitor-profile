@@ -48,7 +48,7 @@ export function RecoveryComposer({ rows }: { rows: RecoveryRow[] }) {
       </div>) : <p className="p-5 text-center text-sm text-steel">No exhibitors match this filter.</p>}
     </div>
     {selectedIds.map(id => <input key={id} type="hidden" name="companyId" value={id} />)}
-    <p className="text-sm text-steel">Only selected exhibitors with a confirmed issue will receive email and a portal notification. If needed, their affected forms will reopen for 48 hours; other forms remain unchanged.</p>
+    <p className="text-sm text-steel">Only selected exhibitors with a confirmed issue will receive email and a portal notification. You can send again if files are still missing. Emails already waiting for delivery will not be duplicated. If needed, only affected forms reopen for 48 hours.</p>
     <SubmitButton disabled={!selectedIds.length} pendingText="Checking files and queuing emails…">Send Re-upload Request ({selectedIds.length})</SubmitButton>
   </fieldset>;
 }

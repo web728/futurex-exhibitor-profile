@@ -31,7 +31,10 @@ describe("missing files recovery with database and storage", () => {
     const targets = [missing.companyId!, valid.companyId!, pending.companyId!];
     const result = await sendRecoveryRequests(admin, targets, "missing");
     expect(result).toMatchObject({ queued: 1, companiesQueued: 1, skipped: 2 });
-    expect((await sendRecoveryRequests(admin, targets, "missing")).duplicates).toBe(1);
+    expect((await sendRecoveryRequests(admin, targets, "missing")).pending).toBe(1);
+    await Outbox.updateOne({ template: "file-recovery" }, { $set: { status: "sent" } });
+    expect((await sendRecoveryRequests(admin, targets, "missing")).queued).toBe(1);
+    expect(await Outbox.countDocuments({ template: "file-recovery" })).toBe(2);
     expect(await activeUnlock(oid(admin.eventId), oid(missing.companyId!), "catalogue")).toBeTruthy();
     expect(await activeUnlock(oid(admin.eventId), oid(valid.companyId!), "catalogue")).toBeNull();
     const message = await Outbox.findOne({ template: "file-recovery" }).lean();
