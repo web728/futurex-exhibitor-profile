@@ -323,7 +323,9 @@ function DesignFields({
   return (
     <div className="min-w-0 space-y-5">
       <Alert tone="info" title="Refundable Security Deposit">
-        {depositText} per stall, payable to the organizers before stall possession.
+        <p><strong>{depositText} per stall.</strong> Payable directly to the organizer before stall possession.</p>
+        <p className="mt-2"><strong>{v.fabricatorType === "self" ? "Self fabrication: your company is responsible for the deposit." : "External fabrication: the appointed fabricator pays the deposit, not the exhibitor."}</strong></p>
+        <p className="mt-2">The responsible fabricator submits the demand draft directly to the organizer. The deposit is refundable to the payer after timely completion and compliance with the organizer’s rules. If the fabricator fails to meet these conditions, deductions or forfeiture may apply under the event rules.</p>
       </Alert>
       <section className="min-w-0 space-y-3 rounded-[4px] border border-line bg-white p-4" aria-labelledby="fab-h">
         <SectionTitle id="fab-h">Fabricator</SectionTitle>

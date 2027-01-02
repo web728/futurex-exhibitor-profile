@@ -20,6 +20,11 @@ export class MemoryStorage implements StorageAdapter {
   async put(key: string, data: Buffer) {
     this.files.set(key, data);
   }
+  async size(key: string) {
+    const b = this.files.get(key);
+    if (!b) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    return b.length;
+  }
   async getStream(key: string) {
     const b = this.files.get(key);
     if (!b) throw new Error("missing");

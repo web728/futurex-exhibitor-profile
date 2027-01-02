@@ -46,7 +46,7 @@ describe("media archive", () => {
     const dir = await root();
     const base = new LocalStorage(dir);
     const storage: StorageAdapter = {
-      name: "local", put: base.put.bind(base), delete: base.delete.bind(base), getBuffer: base.getBuffer.bind(base), signedDownloadUrl: base.signedDownloadUrl.bind(base),
+      name: "local", size: base.size.bind(base), put: base.put.bind(base), delete: base.delete.bind(base), getBuffer: base.getBuffer.bind(base), signedDownloadUrl: base.signedDownloadUrl.bind(base),
       getStream: async (key) => key === "bad" ? Readable.from((async function* () { yield Buffer.from("a"); throw new Error("read failed"); })()) : Readable.from([Buffer.from("abc")]),
     };
     const result = await createMediaArchive([entry("A/bad.png", "bad"), entry("A/good.png", "good")], storage);

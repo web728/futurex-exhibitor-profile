@@ -6,6 +6,8 @@ import { Readable } from "node:stream";
 export interface StorageAdapter {
   name: "local" | "s3";
   put(key: string, data: Buffer, contentType: string): Promise<void>;
+  /** Check the object exists and return its actual byte length without downloading it. */
+  size(key: string): Promise<number>;
   getStream(key: string): Promise<Readable>;
   getBuffer(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
@@ -38,6 +40,11 @@ export class LocalStorage implements StorageAdapter {
     const p = this.full(key);
     await fsp.mkdir(path.dirname(p), { recursive: true });
     await fsp.writeFile(p, data, { flag: "wx" });
+  }
+  async size(key: string) {
+    const stat = await fsp.stat(this.full(key));
+    if (!stat.isFile()) throw Object.assign(new Error("Stored file not found"), { code: "ENOENT" });
+    return stat.size;
   }
   async getStream(key: string) {
     const p = this.full(key);
@@ -95,6 +102,13 @@ export class S3Storage implements StorageAdapter {
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     await (await this.client()).send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: data, ContentType: contentType, ...(isR2Endpoint(this.opts.endpoint) ? {} : { ServerSideEncryption: "AES256" as const }) }));
   }
+  async size(key: string) {
+    assertKey(key);
+    const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+    const result = await (await this.client()).send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (typeof result.ContentLength !== "number") throw new Error("Storage did not return object size");
+    return result.ContentLength;
+  }
   async getStream(key: string) {
     assertKey(key);
     const { GetObjectCommand } = await import("@aws-sdk/client-s3");
@@ -129,7 +143,10 @@ let storage: StorageAdapter | null = null;
 
 export function getStorage(): StorageAdapter {
   if (storage) return storage;
-  if (process.env.STORAGE_PROVIDER === "s3") {
+  const provider = process.env.STORAGE_PROVIDER;
+  if (provider && provider !== "s3" && provider !== "local") throw new Error("Invalid STORAGE_PROVIDER");
+  if (process.env.NODE_ENV === "production" && !provider) throw new Error("Set STORAGE_PROVIDER explicitly in production");
+  if (provider === "s3") {
     const bucket = process.env.S3_BUCKET;
     const region = process.env.S3_REGION;
     if (!bucket || !region) throw new Error("STORAGE_PROVIDER=s3 requires S3_BUCKET and S3_REGION");
@@ -144,7 +161,7 @@ export function getStorage(): StorageAdapter {
     // Runtime data directory – must not be traced into the build output.
     const localDir = process.env.STORAGE_LOCAL_DIR || ".data/storage";
     if (process.env.NODE_ENV === "production" && !path.isAbsolute(localDir)) {
-      console.warn("[storage] local uploads use a release-relative directory; configure a persistent absolute STORAGE_LOCAL_DIR or migrate to private S3 storage");
+      throw new Error("Production local storage requires a persistent absolute STORAGE_LOCAL_DIR");
     }
     storage = new LocalStorage(path.resolve(/*turbopackIgnore: true*/ localDir));
   }

@@ -6,7 +6,7 @@ import { sanitizeFilename } from "@/lib/sanitize";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
 import { AppError, badRequest, forbidden, notFound } from "@/server/errors";
 import { consumeRateLimit } from "@/server/security/rate-limit";
-import { getStorage } from "@/server/storage";
+import { getStorage, isMissingStorageObject } from "@/server/storage";
 import { audit } from "@/server/audit";
 
 /** Detect the real file type from magic bytes. Client-provided MIME types are never trusted. */
@@ -63,7 +63,10 @@ export async function uploadAsset(actor: Actor, input: UploadInput): Promise<Ass
   const storageKey = `${eventId.toString()}/${companyId ? companyId.toString() : "catalogue"}/${input.kind}/${randomUUID()}.${EXT[mime]}`;
   const originalName = sanitizeFilename(input.filename, `${input.kind}.${EXT[mime]}`);
   try {
-    await getStorage().put(storageKey, input.data, mime);
+    const storage = getStorage();
+    await storage.put(storageKey, input.data, mime);
+    // A successful API upload must have readable object metadata before attaching it in MongoDB.
+    if (await storage.size(storageKey) !== input.data.length) throw new Error("Stored file size differs from upload");
   } catch (error) {
     const e = error as { name?: string; code?: string; $metadata?: { httpStatusCode?: number } };
     console.error("[upload] storage write failed", {
@@ -102,14 +105,37 @@ export async function getAuthorizedAsset(actor: Actor, assetId: string): Promise
   return asset;
 }
 
-/** Check that referenced asset ids belong to this company/event and are of the expected kind. */
+/** Distinguish physically missing files from a temporary storage outage. */
+export async function assertAssetAvailable(asset: Pick<AssetDoc, "_id" | "storageKey" | "size" | "originalName">) {
+  try {
+    const size = await getStorage().size(asset.storageKey);
+    if (size <= 0 || size !== asset.size) throw new AppError("The stored file is incomplete. Please replace it or contact the organizer.", "not_found", 404);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    if (isMissingStorageObject(error)) {
+      console.warn("[asset] stored file missing", { assetId: String(asset._id) });
+      throw notFound("The stored file is missing. Please upload the original again or contact the organizer.");
+    }
+    console.warn("[asset] storage check failed", { assetId: String(asset._id), errorType: (error as { name?: string })?.name });
+    throw new AppError("File storage is temporarily unavailable. Please try again later.", "unavailable", 503);
+  }
+}
+
+/** Check company ownership, type and physical availability before form submission. */
 export async function assertAssetsOwned(eventId: Types.ObjectId, companyId: Types.ObjectId, refs: { id: string | null; kind: AssetKind }[]) {
   const ids = refs.filter((r) => r.id).map((r) => ({ id: oid(r.id!), kind: r.kind }));
   if (!ids.length) return;
-  const found = await Asset.find({ _id: { $in: ids.map((i) => i.id) }, eventId, companyId, deletedAt: null }, { kind: 1 }).lean();
-  const map = new Map(found.map((f) => [f._id.toString(), f.kind]));
+  const found = await Asset.find({ _id: { $in: ids.map((i) => i.id) }, eventId, companyId, deletedAt: null, scanStatus: { $ne: "infected" } }, { kind: 1, storageKey: 1, size: 1, originalName: 1 }).lean<AssetDoc[]>();
+  const map = new Map(found.map((f) => [f._id.toString(), f]));
   for (const r of ids) {
-    if (map.get(r.id.toString()) !== r.kind) throw badRequest("One of the attached files is invalid. Please upload it again.");
+    if (map.get(r.id.toString())?.kind !== r.kind) throw badRequest("One of the attached files is invalid. Please upload it again.");
+  }
+  for (const asset of found) {
+    try { await assertAssetAvailable(asset); }
+    catch (error) {
+      if (error instanceof AppError && error.code === "not_found") throw badRequest(`File "${asset.originalName}" is missing or incomplete in storage. Please replace this attachment before submitting.`);
+      throw error;
+    }
   }
 }
 

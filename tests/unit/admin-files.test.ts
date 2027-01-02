@@ -1,10 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Types } from "mongoose";
 
-const db = vi.hoisted(() => ({ find: vi.fn(), submissions: vi.fn(), authorized: vi.fn(), signed: vi.fn(), stream: vi.fn(), audit: vi.fn() }));
+const db = vi.hoisted(() => ({ find: vi.fn(), submissions: vi.fn(), authorized: vi.fn(), available: vi.fn(), signed: vi.fn(), stream: vi.fn(), audit: vi.fn() }));
 vi.mock("@/server/models", () => ({ Asset: { find: db.find }, ModuleSubmission: { find: db.submissions } }));
-vi.mock("@/server/services/assets", () => ({ getAuthorizedAsset: db.authorized }));
-vi.mock("@/server/storage", () => ({ getStorage: () => ({ signedDownloadUrl: db.signed, getStream: db.stream }) }));
+vi.mock("@/server/services/assets", () => ({ getAuthorizedAsset: db.authorized, assertAssetAvailable: db.available }));
+vi.mock("@/server/storage", () => ({ getStorage: () => ({ signedDownloadUrl: db.signed, getStream: db.stream }), isMissingStorageObject: (e: { code?: string }) => e.code === "ENOENT" }));
 vi.mock("@/server/audit", () => ({ audit: db.audit }));
 vi.mock("@/server/route", () => ({
   routeHandler: (handler: unknown) => handler,
@@ -34,6 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.submissions.mockReturnValue(query(rows));
   db.find.mockReturnValueOnce(query([doc(submitted), doc(draft)])).mockReturnValueOnce(query([doc(old)]));
+  db.available.mockResolvedValue(undefined);
   db.authorized.mockResolvedValue({ ...doc(submitted), storageKey: "event/company/logo/a.jpg", companyId });
   db.stream.mockImplementation(async () => Readable.from([Buffer.from("image")]));
   db.signed.mockResolvedValue("https://storage.example.test/signed");
@@ -69,6 +70,12 @@ describe("admin file review", () => {
     expect(db.authorized).toHaveBeenCalledWith(admin, submitted.toString());
     expect(db.signed).not.toHaveBeenCalled();
     expect(db.stream).toHaveBeenCalledTimes(1);
+  });
+  it("does not sign a missing PDF", async () => {
+    db.authorized.mockResolvedValue({ ...doc(submitted), mime: "application/pdf", storageKey: "test.pdf", companyId });
+    db.available.mockRejectedValueOnce(new Error("Stored file missing"));
+    await expect(call(true)).rejects.toThrow("Stored file missing");
+    expect(db.signed).not.toHaveBeenCalled();
   });
   it("requests an inline signed PDF and an attachment for a download", async () => {
     db.authorized.mockResolvedValue({ ...doc(submitted), mime: "application/pdf", storageKey: "test.pdf", companyId });
