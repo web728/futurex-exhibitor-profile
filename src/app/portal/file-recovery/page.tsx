@@ -2,9 +2,9 @@ import Link from "next/link";
 import { requireExhibitorPage } from "@/server/session";
 import { listMyRecovery } from "@/server/services/file-recovery";
 import { Alert, Badge, Card, CardBody, CardHeader, PageHeader, buttonVariants } from "@/components/ui";
-import { MODULE_LABELS, MODULE_PATHS } from "@/lib/constants";
+import { ASSET_RULES, MODULE_LABELS, MODULE_PATHS } from "@/lib/constants";
 import { recoveryStateLabel } from "@/lib/file-recovery";
-import { RestoreUpload } from "./restore-upload";
+import { ReuploadFile } from "./restore-upload";
 
 export const dynamic = "force-dynamic";
 export default async function MyFileRecovery() {
@@ -21,9 +21,9 @@ export default async function MyFileRecovery() {
         <CardBody className="space-y-3">
           {issue.filename && <p className="break-all text-sm font-semibold">{issue.filename}</p>}
           {issue.canRestore && issue.assetId ? <>
-            <p className="text-sm text-steel">Choose the exact original file. No form resubmission or new approval is needed.</p>
-            <RestoreUpload assetId={issue.assetId} mime={issue.mime} />
-            <p className="text-sm text-steel">If the original is unavailable, use the form to replace it with a new file and submit normally.</p>
+            <p className="text-sm text-steel">Choose a file to upload. You do not need to fill the form again.</p>
+            <ReuploadFile assetId={issue.assetId} accept={ASSET_RULES[issue.kind].mimes.join(",")} />
+            {issue.module === "design" && <p className="text-sm text-steel">A changed stall design will be reviewed by the technical team.</p>}
           </> : <p className="text-sm text-steel">Open the form to upload or replace the required file, then submit. Contact the organizer if the form is locked.</p>}
           <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={`/portal/${MODULE_PATHS[issue.module]}`}>Open {MODULE_LABELS[issue.module]}</Link>
         </CardBody>

@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
-import { Asset, Company, ModuleSubmission, Notification, Membership, Stall, User, type AssetDoc, type CompanyDoc, type ModuleSubmissionDoc, type StallDoc } from "@/server/models";
+import { Asset, Company, ModuleSubmission, Revision, Notification, Membership, Stall, User, type AssetDoc, type CompanyDoc, type ModuleSubmissionDoc, type StallDoc } from "@/server/models";
 import { assertAdmin, isAdmin, oid, resolveCompanyId, type Actor } from "@/server/actor";
-import { AppError, badRequest, forbidden, notFound } from "@/server/errors";
+import { AppError, badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { getStorage, isMissingStorageObject } from "@/server/storage";
-import { validateUpload } from "./assets";
+import { uploadAsset, validateUpload } from "./assets";
 import { applicability, grantUnlock, lockState } from "./modules";
 import { getConfig } from "./event";
 import { audit } from "@/server/audit";
 import { consumeRateLimit } from "@/server/security/rate-limit";
 import { enqueue, kickOutbox } from "@/server/messaging/outbox";
 import { renderEmail } from "@/server/messaging/templates";
-import { matchesRecoveryFilter, recoveryCandidates, recoveryStateLabel, type RecoveryCandidate, type RecoveryFilter, type RecoveryIssue, type RecoveryModule, type RecoveryRow } from "@/lib/file-recovery";
+import { MODULE_LABELS, MODULE_PATHS } from "@/lib/constants";
+import { notifyAdmins, notifyDepartment } from "./notify";
+import { matchesRecoveryFilter, recoveryCandidates, type RecoveryCandidate, type RecoveryFilter, type RecoveryIssue, type RecoveryModule, type RecoveryRow } from "@/lib/file-recovery";
 
 const MAX_COMPANIES = 500;
 const VALID_ID = /^[a-f0-9]{24}$/i;
@@ -26,10 +28,10 @@ async function inspectCandidate(candidate: Candidate, assetMap: Map<string, Asse
   const details = { ...base, filename: asset.originalName, mime: asset.mime };
   try {
     const size = await getStorage().size(asset.storageKey);
-    return size > 0 && size === asset.size ? null : { ...details, state: "incomplete" };
+    return size > 0 && size === asset.size ? null : { ...details, state: "incomplete", canRestore: true };
   } catch (error) {
     if ((error as { name?: string })?.name === "NoSuchBucket" || !isMissingStorageObject(error)) return { ...details, state: "storage_error" };
-    return { ...details, state: "missing", canRestore: /^[a-f0-9]{64}$/i.test(asset.sha256) && asset.size > 0 };
+    return { ...details, state: "missing", canRestore: true };
   }
 }
 
@@ -142,8 +144,8 @@ export async function sendRecoveryRequests(actor: Actor, companyIds: string[], f
     const body = [
       "Dear Exhibitor,",
       "Our portal has identified the following missing or unsubmitted files. Please open Missing Files Recovery and follow the instructions. Your existing information remains saved.",
-      ...row.issues.map(i => `• ${i.label}${i.filename ? ` — ${i.filename}` : ""} (${recoveryStateLabel[i.state]})`),
-      "If you have the exact original file, use Restore original. This does not require resubmitting the form. If you need to upload a different file or complete an unsubmitted form, open the relevant form and submit it normally. A locked affected form is temporarily reopened for 48 hours when this request is sent. Revised stall designs follow the normal approval workflow.",
+      ...Array.from(new Set(row.issues.map(i => i.module)), module => `• ${MODULE_LABELS[module]}`),
+      "Open Missing Files Recovery and select Re-upload File. You can upload a new file. For any form not yet submitted, open the relevant section and complete it.",
     ].join("\n\n");
     const { text, html } = renderEmail({ heading: title, paragraphs: body.split(/\n\n/), cta: { label: "Upload missing files", path: "/portal/file-recovery" } });
     let newlyQueued = 0;
@@ -171,8 +173,8 @@ export async function sendRecoveryRequests(actor: Actor, companyIds: string[], f
   return { queued, companiesQueued, duplicates, noAccount, failed, skipped: unique.length - targets.length, storageErrors };
 }
 
-/** Restore only byte-identical originals at their existing key. Never edit a submitted form or approval here. */
-export async function restoreOriginalAsset(actor: Actor, assetId: string, data: Buffer, companyIdInput?: string) {
+/** Recover a missing submitted attachment. A new file gets its own asset ID and revision. */
+export async function reuploadMissingAsset(actor: Actor, assetId: string, data: Buffer, filename: string, companyIdInput?: string) {
   const companyId = resolveCompanyId(actor, companyIdInput);
   const eventId = oid(actor.eventId);
   await consumeRateLimit("file-recovery", actor.userId, 120, 3600);
@@ -184,26 +186,62 @@ export async function restoreOriginalAsset(actor: Actor, assetId: string, data: 
     Stall.findOne({ eventId, companyId }).lean<StallDoc>(),
     ModuleSubmission.findOne({ eventId, companyId, module: moduleKey }).lean<ModuleSubmissionDoc>(),
   ]);
-  if (!company || !recoveryCandidates(moduleKey, sub?.submitted ?? null, applicability(moduleKey, stall) === "applicable").some(r => r.kind === asset.kind && r.assetId?.toLowerCase() === String(asset._id))) throw notFound();
+  if (!company || !sub?.submitted || !recoveryCandidates(moduleKey, sub?.submitted ?? null, applicability(moduleKey, stall) === "applicable").some(r => r.kind === asset.kind && r.assetId?.toLowerCase() === String(asset._id))) throw notFound();
   const { mime } = validateUpload(asset.kind, data);
-  if (!/^[a-f0-9]{64}$/i.test(asset.sha256) || mime !== asset.mime || data.length !== asset.size || createHash("sha256").update(data).digest("hex") !== asset.sha256.toLowerCase()) {
-    throw badRequest("This is not the exact original file. Choose the original, or open the relevant form to upload a revised file for normal submission and review.");
-  }
+  const exact = mime === asset.mime && data.length === asset.size && createHash("sha256").update(data).digest("hex") === asset.sha256?.toLowerCase();
   const storage = getStorage();
+  let missing = false;
   try {
     const size = await storage.size(asset.storageKey);
-    if (size === asset.size && size > 0) return { alreadyAvailable: true };
-    throw badRequest("An incomplete object already exists. Replace the attachment through the form or contact the organizer.");
+    if (size === asset.size && size > 0) return { alreadyAvailable: true, reviewRequired: false };
   } catch (error) {
-    if (error instanceof AppError) throw error;
     if ((error as { name?: string })?.name === "NoSuchBucket" || !isMissingStorageObject(error)) throw unavailable();
+    missing = true;
   }
-  try {
-    await storage.put(asset.storageKey, data, mime);
-    if (await storage.size(asset.storageKey) !== data.length) throw unavailable();
-  } catch {
-    throw unavailable();
+  if (exact && missing) {
+    try {
+      await storage.put(asset.storageKey, data, mime);
+      if (await storage.size(asset.storageKey) !== data.length) throw unavailable();
+    } catch {
+      throw unavailable();
+    }
+    await audit(actor, "asset.original_restored", { type: "asset", id: asset._id, companyId }, { kind: asset.kind, size: asset.size });
+    return { alreadyAvailable: false, reviewRequired: false };
   }
-  await audit(actor, "asset.original_restored", { type: "asset", id: asset._id, companyId }, { kind: asset.kind, size: asset.size });
-  return { alreadyAvailable: false };
+
+  // Store new bytes under a fresh private key, then atomically replace only this
+  // reference. Old asset metadata and historical revisions remain unchanged.
+  const replacement = await uploadAsset(actor, { kind: asset.kind, filename, data, companyId: String(companyId) });
+  const oldId = String(asset._id), newId = String(replacement._id);
+  const matches = (value: unknown) => typeof value === "string" && value.toLowerCase() === oldId;
+  const replace = (record: Record<string, unknown> | null) => {
+    if (!record) return null;
+    const updated = { ...record };
+    if (asset.kind === "product_photo") {
+      if (Array.isArray(updated.productPhotoAssetIds)) updated.productPhotoAssetIds = updated.productPhotoAssetIds.map(id => matches(id) ? newId : id);
+    } else {
+      const field = asset.kind === "design_pdf" ? "designPdfAssetId" : `${asset.kind}AssetId`;
+      if (matches(updated[field])) updated[field] = newId;
+    }
+    return updated;
+  };
+  const submitted = replace(sub.submitted), draft = replace(sub.draft);
+  const revision = sub.revision + 1, now = new Date();
+  const reviewRequired = moduleKey === "design";
+  const result = await ModuleSubmission.updateOne(
+    { _id: sub._id, version: sub.version, revision: sub.revision },
+    { $set: { submitted, draft, revision, submittedAt: now, lastActorRole: actor.role,
+      ...(reviewRequired ? { status: "submitted", review: null, technicalReview: null } : {}) },
+      $inc: { version: 1 } },
+  );
+  if (result.matchedCount !== 1) throw conflict();
+  await Revision.create({ eventId, companyId, subjectType: "module", subjectId: sub._id, module: moduleKey,
+    revision, action: "submitted", data: submitted, totals: sub.totals, reason: "Missing file re-uploaded",
+    actorId: oid(actor.userId), actorRole: actor.role, actorName: actor.name });
+  await audit(actor, "asset.reuploaded", { type: "asset", id: replacement._id, companyId }, { previousAssetId: oldId, kind: asset.kind, revision });
+  if (reviewRequired) {
+    await notifyDepartment(eventId, "technical", { title: "Stall design ready for review", body: "An exhibitor re-uploaded a missing stall design.", link: "/department", key: `technical-submitted:${sub._id}:${revision}` });
+    await notifyAdmins(eventId, { title: "Revised stall design ready for review", body: "An exhibitor re-uploaded a missing stall design.", link: `/admin/exhibitors/${companyId}/${MODULE_PATHS.design}`, key: `module-submitted:${sub._id}:${revision}`, email: false });
+  }
+  return { alreadyAvailable: false, reviewRequired };
 }

@@ -3,7 +3,7 @@ import { Asset, EventConfig, ModuleSubmission, Outbox } from "@/server/models";
 import { makeAdmin, makeExhibitor, pngBuffer, setupEvent } from "../support/factory";
 import { memoryStorage } from "../support/integration-setup";
 import { uploadAsset } from "@/server/services/assets";
-import { listRecoveryCompanies, recoveryRequestStillNeeded, restoreOriginalAsset, sendRecoveryRequests } from "@/server/services/file-recovery";
+import { listRecoveryCompanies, recoveryRequestStillNeeded, reuploadMissingAsset, sendRecoveryRequests } from "@/server/services/file-recovery";
 import { activeUnlock } from "@/server/services/modules";
 import { oid } from "@/server/actor";
 
@@ -37,7 +37,7 @@ describe("missing files recovery with database and storage", () => {
     const message = await Outbox.findOne({ template: "file-recovery" }).lean();
     expect(message?.to).toBe(missing.email);
     expect(await recoveryRequestStillNeeded(message!)).toBe(true);
-    await restoreOriginalAsset(missing, String(original._id), bytes);
+    await reuploadMissingAsset(missing, String(original._id), bytes, "renamed.png");
     expect(await recoveryRequestStillNeeded(message!)).toBe(false);
     expect(await memoryStorage.getBuffer(original.storageKey)).toEqual(bytes);
     expect(await Asset.countDocuments({ _id: original._id })).toBe(1);
@@ -46,5 +46,15 @@ describe("missing files recovery with database and storage", () => {
     expect(after?.revision).toBe(before?.revision);
     expect(after?.submitted).toEqual(before?.submitted);
     expect(after?.status).toBe(before?.status);
+    await memoryStorage.delete(original.storageKey);
+    const changed = Buffer.from([0xff, 0xd8, 0xff, 0x01]);
+    await reuploadMissingAsset(missing, String(original._id), changed, "new-logo.jpg");
+    const updated = await ModuleSubmission.findOne({ companyId: oid(missing.companyId!), module: "catalogue" }).lean();
+    expect(updated?.revision).toBe((before?.revision ?? 0) + 1);
+    expect(updated?.submitted?.logoAssetId).not.toBe(String(original._id));
+    const newAsset = await Asset.findById(updated?.submitted?.logoAssetId).lean();
+    expect(newAsset?.originalName).toBe("new-logo.jpg");
+    expect(await memoryStorage.getBuffer(newAsset!.storageKey)).toEqual(changed);
+    expect((await Asset.findById(original._id).lean())?.originalName).toBe("logo.png");
   });
 });
