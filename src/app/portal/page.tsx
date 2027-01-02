@@ -72,6 +72,14 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
       </Card>
 
       <Card className="mb-6">
+        <CardHeader title="Courier / Porter" description="Sending exhibition materials? Get the courier address and contact number." actions={
+          <Link href="/portal/services#courier-address" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            View Courier Address <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        } />
+      </Card>
+
+      <Card className="mb-6">
         <CardHeader title="Payment Status" actions={<Badge tone={clearance?.fullPayment?.value ? "ok" : "warn"}>{row.clearance.paymentLabel}</Badge>}/>
         <CardBody>
           {!clearance?.fullPayment?.value && !["requested", "verified"].includes(clearance?.paymentReview?.status ?? "") && <ActionForm action={requestPaymentAction} confirm="Have you completed your payment? Request verification from Accounts Team.">

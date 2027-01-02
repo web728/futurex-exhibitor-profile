@@ -7,6 +7,8 @@ import { SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS } from "@/lib/constants";
 export const metadata: Metadata = { title: "Service Partners" };
 export const dynamic = "force-dynamic";
 
+const courierPhone = "+91 90901 87781";
+
 export default async function ServicesPage() {
   const actor = await requireExhibitorPage();
   const config = await getConfig(actor.eventId);
@@ -15,6 +17,20 @@ export default async function ServicesPage() {
   return (
     <>
       <PageHeader title="Service Partners" />
+      <Card id="courier-address" className="mb-6 scroll-mt-24">
+        <CardHeader title="Courier / Porter Address" description="Use this address to send exhibition materials by courier or porter." />
+        <CardBody className="space-y-3 text-sm">
+          <address className="not-italic leading-relaxed">
+            <p className="font-semibold">Suresh Ji</p>
+            <p className="font-semibold">AD-VENTURES ADVERTISING</p>
+            <p>M5R/27, Acharya Vihar</p>
+            <p>Smart City Bhubaneswar – 751013</p>
+            <p>Odisha, India</p>
+          </address>
+          <p>Contact: <a className="font-semibold underline" href={`tel:${courierPhone.replace(/\s/g, "")}`}>{courierPhone}</a></p>
+          <p className="text-steel">Please contact Suresh Ji before dispatch and mention your company name, hall and stall number on the package.</p>
+        </CardBody>
+      </Card>
       {categories.length ? (
         <div className="grid gap-6 md:grid-cols-2">
           {categories.map((cat) => (
