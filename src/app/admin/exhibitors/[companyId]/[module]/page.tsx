@@ -15,6 +15,7 @@ import { AppError } from "@/server/errors";
 
 import {
   acknowledgeFlagsAction,
+  badgeEntitlementAction,
   grantUnlockAction,
   reviewModuleAction,
 } from "@/app/actions/admin";
@@ -138,6 +139,18 @@ export default async function AdminModulePage({
       revisions={page.revisions} revisionLabels={page.revisionLabels}
     >
       {moduleKey === "possession" && v.status === "approved" && <Card className="mb-5"><CardHeader title="Approved Stall Possession Authorization" /><CardBody><a className="text-sm font-semibold underline" href={`/api/documents/possession?companyId=${companyId}`}>Download authorization PDF</a></CardBody></Card>}
+      {moduleKey === "badges" && page.bundle.stall && <Card className="mb-5">
+        <CardHeader title="Badge Entitlement" description="Set the total number of badges this exhibitor may enter. Existing badges are not deleted." />
+        <CardBody>
+          <ActionForm key={page.bundle.stall.version} action={badgeEntitlementAction.bind(null, companyId, page.bundle.stall.version)}>
+            <Field label="Total badges allowed" htmlFor="totalBadges" hint={`Currently ${page.badgeCap} allowed. To allot 3 more, enter ${page.badgeCap + 3}.`}>
+              <Input id="totalBadges" name="totalBadges" type="number" min={0} max={500} step={1} defaultValue={page.badgeCap} required />
+            </Field>
+            <SubmitButton variant="dark">Save Badge Entitlement</SubmitButton>
+            {v.lock.locked && <p className="text-sm text-steel">The deadline has passed. Use Reopen Form below to let the exhibitor add more badges.</p>}
+          </ActionForm>
+        </CardBody>
+      </Card>}
       {files && <CompanyFiles files={relevantFiles} olderTruncated={files.olderTruncated} title={moduleKey === "possession" ? "Supporting Stall Design Files" : "Uploaded Files"} />}
       <div
         className={cn(

@@ -13,6 +13,7 @@ import {
 } from "@/server/services/modules";
 import { saveStall, setStallAdminFields, updateProfile } from "@/server/services/profile";
 import { uploadAsset } from "@/server/services/assets";
+import { getStorage } from "@/server/storage";
 import { setClearance } from "@/server/services/clearance";
 import { updateRates } from "@/server/services/config";
 import { getConfig } from "@/server/services/event";
@@ -322,6 +323,19 @@ describe("bare design approval", () => {
 });
 
 describe("badges", () => {
+  it("adds three more slots to a submitted two-badge form and lets the exhibitor submit five", async () => {
+    const e = await makeExhibitor(admin, { scheme: "indoor_shell", area: 9 });
+    const persons = Array.from({ length: 5 }, (_, i) => ({ name: `Badge ${i + 1}`, designation: "Engineer" }));
+    await save(e, "badges", { persons: persons.slice(0, 2) });
+    await submit(e, "badges");
+    await setStallAdminFields(admin, e.companyId!, { badgeOverride: 5 });
+    expect((await getModuleView(e, "badges")).data.persons).toEqual(persons.slice(0, 2));
+    await save(e, "badges", { persons: persons.slice(0, 4) });
+    const view = await getModuleView(e, "badges");
+    await adminEditModule(admin, "badges", e.companyId!, { persons }, view.version, "Organizer added fifth badge");
+    expect((await getModuleView(e, "badges")).submitted?.persons).toEqual(persons);
+    expect((await getModuleView(e, "badges")).data.persons).toEqual(persons);
+  });
   it("enforces cap from area and admin override", async () => {
     const e = await makeExhibitor(admin, { scheme: "indoor_shell", area: 9 });
     const three = { persons: [1, 2, 3].map((i) => ({ name: `Person ${i}`, designation: "Engineer" })) };
@@ -365,6 +379,27 @@ describe("machinery & equipment", () => {
 });
 
 describe("catalogue", () => {
+  it("submits a replacement logo despite old missing optional attachments, preserving history", async () => {
+    const e = await makeExhibitor(admin);
+    const logo = await uploadAsset(e, { kind: "logo", filename: "original.png", data: pngBuffer() });
+    const missing = await uploadAsset(e, { kind: "product_photo", filename: "old.png", data: pngBuffer() });
+    const good = await uploadAsset(e, { kind: "product_photo", filename: "good.png", data: pngBuffer() });
+    const data = { representation: "principal", productsDescription: "Pumps", productsDisplayed: "Pump", logoAssetId: String(logo._id), productPhotoAssetIds: [String(missing._id), String(good._id)] };
+    await save(e, "catalogue", data);
+    await submit(e, "catalogue");
+    await getStorage().delete(missing.storageKey);
+    const replacement = await uploadAsset(e, { kind: "logo", filename: "new.png", data: pngBuffer() });
+    await save(e, "catalogue", { ...data, logoAssetId: String(replacement._id) });
+    await submit(e, "catalogue");
+    const current = await ModuleSubmission.findOne({ companyId: e.companyId, module: "catalogue" }).lean();
+    for (const form of [current?.submitted, current?.draft]) {
+      expect(form?.logoAssetId).toBe(String(replacement._id));
+      expect(form?.productPhotoAssetIds).toEqual([String(good._id)]);
+    }
+    const first = await Revision.findOne({ subjectId: current!._id, revision: 1 }).lean();
+    expect(first?.data?.productPhotoAssetIds).toEqual(data.productPhotoAssetIds);
+  });
+
   it("requires logo and own assets; optional assets do not block", async () => {
     const e = await makeExhibitor(admin);
     const other = await makeExhibitor(admin);

@@ -207,7 +207,7 @@ export const machineryDraft = z.object({ items: z.array(machineryItemDraft).max(
 export type MachineryData = z.infer<typeof machineryDraft>;
 
 export const badgesDraft = z.object({
-  persons: z.array(z.object({ name: optStr(120), designation: optStr(120) })).max(200).default([]),
+  persons: z.array(z.object({ name: optStr(120), designation: optStr(120) })).max(500).default([]),
 });
 export type BadgesData = z.infer<typeof badgesDraft>;
 

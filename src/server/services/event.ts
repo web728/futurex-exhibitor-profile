@@ -27,6 +27,7 @@ import {
 } from "@/server/historical-drafts";
 import { rupeesToPaise } from "@/lib/money";
 import { notFound } from "@/server/errors";
+import { DEFAULT_COURIER_SERVICE, withDefaultCourier } from "@/lib/courier-service";
 
 export async function getCurrentEvent(): Promise<EventDoc> {
   const ev = await Event.findOne({ isCurrent: true }).lean<EventDoc>();
@@ -45,7 +46,7 @@ export async function getConfig(
   }).lean<EventConfigDoc>();
   if (!cfg)
     throw notFound("Event configuration missing. Run `npm run bootstrap`.");
-  return cfg;
+  return { ...cfg, services: withDefaultCourier(cfg.services ?? [], cfg.courierServicesConfigured) };
 }
 
 export function termsVersionStamp(now = new Date()): string {
@@ -99,14 +100,8 @@ export async function ensureEventSetup(
             verified: false,
           }))
         : [],
-      services: withDrafts
-        ? HISTORICAL_SERVICE_DRAFTS.map((s) => ({
-            ...s,
-            published: false,
-            verified: false,
-            source: HISTORICAL_SOURCE,
-          }))
-        : [],
+      courierServicesConfigured: true,
+      services: [DEFAULT_COURIER_SERVICE, ...(withDrafts ? HISTORICAL_SERVICE_DRAFTS.map((s) => ({ ...s, published: false, verified: false, source: HISTORICAL_SOURCE })) : [])],
       faq: DEFAULT_FAQ.map((f) => ({ ...f, published: true })),
       terms: {
         design: {

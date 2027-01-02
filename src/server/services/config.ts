@@ -159,7 +159,7 @@ export async function updateList(actor: Actor, expectedVersion: number, list: "c
       if (e.website && !safeHttpsUrl(e.website)) throw invalid([{ path: list, message: `Website for "${e.name}" must be an https:// address.` }]);
     }
   }
-  return applyUpdate(actor, expectedVersion, { [list]: value }, `config.${list}_updated`, { count: value.length });
+  return applyUpdate(actor, expectedVersion, { [list]: value, ...(list === "services" ? { courierServicesConfigured: true } : {}) }, `config.${list}_updated`, { count: value.length });
 }
 
 export async function updateVenue(actor: Actor, expectedVersion: number, input: { mapUrl: string; venueNotes: string; supportEmail: string; tagline: string }) {
@@ -273,7 +273,5 @@ export async function setCatalogueImage(actor: Actor, id: string, assetId: strin
 
 export async function getConfigForAdmin(actor: Actor): Promise<EventConfigDoc> {
   assertAdmin(actor);
-  const cfg = await EventConfig.findOne({ eventId: oid(actor.eventId) }).lean<EventConfigDoc>();
-  if (!cfg) throw notFound();
-  return cfg;
+  return getConfig(actor.eventId);
 }

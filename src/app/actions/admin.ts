@@ -170,6 +170,12 @@ export async function stallAdminFieldsAction(companyId: string, _p: FormState, f
     [`/admin/exhibitors/${companyId}`],
   );
 }
+export async function badgeEntitlementAction(companyId: string, version: number, _p: FormState, fd: FormData) {
+  const raw = s(fd, "totalBadges");
+  if (!/^\d{1,3}$/.test(raw) || Number(raw) > 500) return { ok: false, error: "Enter a total badge entitlement from 0 to 500." };
+  return act((a) => setStallAdminFields(a, companyId, { badgeOverride: Number(raw), expectedVersion: version }), "Badge entitlement saved. If the form deadline has passed, use Reopen Form below.", [`/admin/exhibitors/${companyId}`, "/portal/badges", "/portal/stall", "/portal"]);
+}
+
 export async function clearanceAction(companyId: string, field: ClearanceField, value: boolean, _p: FormState, fd: FormData) {
   return act((a) => setClearance(a, companyId, field, value, s(fd, "note"), fd.get("notApplicable") === "on"), (label) => `${label}: ${value ? "recorded" : "withdrawn"}.`, [`/admin/exhibitors/${companyId}`, `/admin/exhibitors/${companyId}/possession`, "/admin", "/admin/exhibitors", "/admin/approvals", "/admin/payment-approvals", "/admin/passes", "/portal", "/portal/possession", "/portal/downloads", "/portal/passes", "/department"]);
 }

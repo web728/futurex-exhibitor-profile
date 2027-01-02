@@ -195,7 +195,7 @@ export async function saveStall(actor: Actor, input: StallInput & { companyId?: 
 export async function setStallAdminFields(
   actor: Actor,
   companyId: string,
-  input: { badgeOverride?: number | null; shellAllocation?: ShellAllocation | null; confirmed?: boolean },
+  input: { badgeOverride?: number | null; shellAllocation?: ShellAllocation | null; confirmed?: boolean; expectedVersion?: number },
 ) {
   assertAdmin(actor);
   const eventId = oid(actor.eventId);
@@ -215,7 +215,8 @@ export async function setStallAdminFields(
     set.shellAllocation = a;
   }
   if (input.confirmed !== undefined) set.confirmed = input.confirmed;
-  await Stall.updateOne({ _id: stall._id }, { $set: { ...set, updatedBy: oid(actor.userId) }, $inc: { version: 1 } });
+  const updated = await Stall.updateOne({ _id: stall._id, ...(input.expectedVersion !== undefined ? { version: input.expectedVersion } : {}) }, { $set: { ...set, updatedBy: oid(actor.userId) }, $inc: { version: 1 } });
+  if (updated.matchedCount !== 1) throw conflict("Stall settings changed. Reload and try again.");
   await audit(actor, "stall.admin_fields", { type: "stall", id: stall._id, companyId: cid }, set);
 }
 

@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { Plus, Trash } from "lucide-react";
 import { Badge, Button, Field, Input, Table, Td, Th } from "@/components/ui";
+import { BadgeImport } from "@/components/admin/badge-import";
 import { ModuleFrame, errorAt, type FrameView } from "./module-frame";
 import { FASCIA_MAX_CHARS, fasciaNonSpaceLength, normalizeFascia } from "@/lib/text";
 import { computeFurnitureTotals, computePowerTotals } from "@/lib/calc";
@@ -222,28 +223,29 @@ function PowerFields({ form, rates, gstBps, currency = "INR" }: { form: UseFormR
 // ---------------------------------------------------------------------------
 // Exhibitor Badges
 // ---------------------------------------------------------------------------
-export function BadgesForm({ view, mode, cap }: { view: FrameView<BadgesData>; mode: Mode; cap: number }) {
+export function BadgesForm({ view, mode, cap, companyName }: { view: FrameView<BadgesData>; mode: Mode; cap: number; companyName: string }) {
   const data = view.data.persons.length ? view.data : { persons: [{ name: "", designation: "" }] };
   return (
     <ModuleFrame view={{ ...view, data }} mode={mode}>
-      {(form) => <BadgesFields form={form} cap={cap} />}
+      {(form, { disabled }) => <BadgesFields form={form} cap={cap} mode={mode} companyName={companyName} disabled={disabled} />}
     </ModuleFrame>
   );
 }
 
-function BadgesFields({ form, cap }: { form: UseFormReturn<BadgesData>; cap: number }) {
-  const { fields, append, remove } = useFieldArray({ control: form.control, name: "persons" });
+function BadgesFields({ form, cap, mode, companyName, disabled }: { form: UseFormReturn<BadgesData>; cap: number; mode: Mode; companyName: string; disabled: boolean }) {
+  const { fields, append, remove, replace } = useFieldArray({ control: form.control, name: "persons" });
   return (
     <div className="max-w-3xl space-y-3">
       <p className="text-sm">
         Badge Entitlement: <strong className="tabular">{cap}</strong>
-        <span className="text-steel"> · Entered: {fields.length}</span>
+        <span className="text-steel"> · Rows: {fields.length} · Available: {Math.max(0, cap - fields.length)}</span>
       </p>
       {errorAt(form, "persons") ? (
         <p role="alert" className="text-sm font-semibold text-bad">
           {errorAt(form, "persons")}
         </p>
       ) : null}
+      {mode === "admin" && <BadgeImport companyName={companyName} cap={cap} getCurrent={() => form.getValues("persons")} onAppend={replace} disabled={disabled} />}
       <ol className="space-y-2">
         {fields.map((f, i) => (
           <li key={f.id} className="grid items-end gap-2 border border-line p-3 sm:grid-cols-[1.5rem_1fr_1fr_auto]">

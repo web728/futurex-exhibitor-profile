@@ -280,7 +280,7 @@ export default async function SettingsPage() {
         </Card>
 
         <Card id="services" className={sectionClass}>
-          <CardHeader title="Service Partners" description="Direct contacts only. Verify before publishing." />
+          <CardHeader title="Service Partners" description="Edit logistics, courier / porter address and other service contacts. Verify before publishing." />
           <CardBody>
             <ListEditor
               disabled={ro}

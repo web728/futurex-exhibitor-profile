@@ -108,6 +108,7 @@ export interface EventConfigDoc {
   visitorHours: { open: string; close: string };
   contacts: ContactEntry[];
   services: ServiceEntry[];
+  courierServicesConfigured?: boolean;
   faq: FaqEntry[];
   terms: { design: TermsDoc; general: TermsDoc };
   map: { url: string | null; venueNotes: string };
@@ -183,6 +184,7 @@ const eventConfigSchema = new Schema<EventConfigDoc>(
         source: { type: String, default: "" },
       }),
     ],
+    courierServicesConfigured: { type: Boolean },
     services: [
       new Schema<ServiceEntry>({
         category: { type: String, enum: SERVICE_CATEGORIES },

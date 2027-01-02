@@ -133,6 +133,7 @@ export const REPRESENTATION_LABELS: Record<RepresentationType, string> = {
 export const SERVICE_CATEGORIES = [
   "fabrication",
   "logistics",
+  "courier",
   "crane",
   "hotels_travel",
   "hostess",
@@ -144,6 +145,7 @@ export type ServiceCategory = (typeof SERVICE_CATEGORIES)[number];
 export const SERVICE_CATEGORY_LABELS: Record<ServiceCategory, string> = {
   fabrication: "Stall Design and Fabrication",
   logistics: "Freight and Logistics",
+  courier: "Courier / Porter Address",
   crane: "Crane, Forklift and Material Handling",
   hotels_travel: "Hotels and Travel",
   hostess: "Hostesses and Temporary Staff",
