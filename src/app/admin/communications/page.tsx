@@ -347,7 +347,7 @@ export default async function CommunicationsPage({
     )?.value ?? "";
 
   const recipient = (typeof sp.recipient === "string" ? sp.recipient : "").trim().toLowerCase().slice(0, 254);
-  const template = sp.template === "invite" || sp.template === "reset" ? sp.template : "";
+  const template = sp.template === "invite" || sp.template === "reset" || sp.template === "file-recovery" ? sp.template : "";
 
   // Fetch independent operations concurrently.
   const [
@@ -774,7 +774,7 @@ export default async function CommunicationsPage({
                 </Field>
                 <Field label="Email type" htmlFor="delivery-template">
                   <Select id="delivery-template" name="template" defaultValue={template}>
-                    <option value="">All types</option><option value="invite">Invitation</option><option value="reset">Password reset</option>
+                    <option value="">All types</option><option value="invite">Invitation</option><option value="reset">Password reset</option><option value="file-recovery">Missing files recovery</option>
                   </Select>
                 </Field>
                 <button type="submit" className={buttonVariants({ variant: "dark", size: "sm" })}>Search</button>

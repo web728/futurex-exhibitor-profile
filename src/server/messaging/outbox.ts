@@ -255,6 +255,12 @@ export async function processOutbox(
           continue;
         }
 
+        if (msg.template === "file-recovery" && !(await (await import("@/server/services/file-recovery")).recoveryRequestStillNeeded(msg))) {
+          await Outbox.updateOne(claim, { $set: { status: "skipped", lastError: "Missing file request is no longer current. Run Missing Files Recovery again if needed.", lockedUntil: null } });
+          result.skipped++;
+          continue;
+        }
+
         const r =
           msg.channel === "email"
             ? await (email ??= emailAdapterFromEnv(process.env, opts.reuseSmtpConnection === true)).send({

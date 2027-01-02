@@ -42,6 +42,7 @@ export default async function PortalLayout({ children }: { children: React.React
       { href: "/portal/visitor-leads/meetings", label: "Meetings & Messages", icon: "schedule", section: "Business Networking" },
       { href: "/portal/visitor-leads/roi", label: "Performance Report", icon: "reports", section: "Business Networking" },
     ] satisfies NavItem[]) : []),
+    { href: "/portal/file-recovery", label: "Missing Files Recovery", icon: "documents", section: "Information" },
     { href: "/portal/downloads", label: "Downloads & Resources", icon: "documents", section: "Information" },
     { href: "/portal/notifications", label: "Notifications", icon: "notifications", badge: unread || null, section: "Information" },
     { href: "/portal/schedule", label: "Exhibition Schedule", icon: "schedule", section: "Information" },

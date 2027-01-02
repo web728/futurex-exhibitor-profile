@@ -94,6 +94,7 @@ export default async function AdminLayout({
       icon: "reports",
       section: "Operations",
     },
+    { href: "/admin/file-recovery", label: "Missing Files Recovery", icon: "documents", section: "Operations" },
     {
       href: "/admin/communications",
       label: "Communications",

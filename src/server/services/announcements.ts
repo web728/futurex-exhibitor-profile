@@ -214,7 +214,7 @@ export async function listOutbox(actor: Actor, filter: { status?: string; page?:
   const q: Record<string, unknown> = { $or: [{ eventId: oid(actor.eventId) }, { eventId: null }] };
   if (filter.status && ["pending", "processing", "sent", "simulated", "failed", "skipped"].includes(filter.status)) q.status = filter.status;
   if (filter.recipient) q.to = filter.recipient.trim().toLowerCase().slice(0, 254);
-  if (filter.template === "invite" || filter.template === "reset") q.template = filter.template;
+  if (filter.template === "invite" || filter.template === "reset" || filter.template === "file-recovery") q.template = filter.template;
   const page = Math.max(1, filter.page ?? 1);
   const [items, total] = await Promise.all([
     Outbox.find(q, { html: 0, text: 0 }).sort({ createdAt: -1 }).skip((page - 1) * 50).limit(50).lean(),

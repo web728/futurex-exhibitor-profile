@@ -605,7 +605,7 @@ export async function reviewModule(
 // Unlocks
 // ---------------------------------------------------------------------------
 
-export async function grantUnlock(actor: Actor, companyId: string, module: ModuleKey, reason: string, expiresAt: Date) {
+export async function grantUnlock(actor: Actor, companyId: string, module: ModuleKey, reason: string, expiresAt: Date, options: { notify?: boolean } = {}) {
   assertAdmin(actor);
   if (!reason?.trim()) throw invalid([{ path: "reason", message: "Reason is required." }]);
   const now = Date.now();
@@ -622,7 +622,7 @@ export async function grantUnlock(actor: Actor, companyId: string, module: Modul
     createdByName: actor.name,
   });
   await audit(actor, "module.unlocked", { type: "module", id: module, companyId: ctx.companyId }, { module, reason, expiresAt });
-  await notifyCompany(ctx.eventId, ctx.companyId, {
+  if (options.notify !== false) await notifyCompany(ctx.eventId, ctx.companyId, {
     title: `${MODULE_LABELS[module]} unlocked`,
     body: `The organizer unlocked ${MODULE_LABELS[module]} until ${expiresAt.toISOString().replace("T", " ").slice(0, 16)} UTC. Reason: ${reason.trim()}`,
     link: `/portal/${MODULE_PATHS[module]}`,
